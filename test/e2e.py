@@ -101,7 +101,7 @@ try:
         pg.mouse.up()
         pg.wait_for_function("window.__dsm.state.stamps.length >= 2", timeout=5000)
         pg.wait_for_timeout(300)
-        check("다음 카드는 앞에 고른 방법을 이어받는다", pg.input_value("#quake-what") == "사전 떨어뜨리기")
+        check("다음 카드는 앞에 고른 방법을 이어받고 그렇다고 알린다", pg.input_value("#quake-what") == "사전 떨어뜨리기" and pg.is_visible("#quake-inherit"))
         pg.click("#quake-chips .chip:text-is('의자 끌기')")
         check("두 번째 카드 · 고른 칩 표시", pg.inner_text("#card-count") == "2"
               and pg.get_attribute("#quake-chips .chip:text-is('의자 끌기')", "aria-pressed") == "true" and pg.input_value("#quake-what") == "")
@@ -239,6 +239,7 @@ try:
         pg.wait_for_selector("#calib", state="hidden", timeout=6000)
         pg.wait_for_timeout(1800)
         mode = pg.evaluate("window.__dsm.state.mode")
+        check("센서 모드는 소리 기본 꺼짐(우웅 소리가 기기를 떨게 하지 않게)", pg.get_attribute("#sound-btn", "aria-pressed") == "false")
         check("센서 모드 유지(표본이 들어옴)", mode == "sensor" and pg.inner_text("#mode-badge") == "센서로 기록 중", mode)
         check("중력은 걸러져 고요할 때 지진 없음", pg.evaluate("window.__dsm.state.stamps.length") == 0,
               f"noise={pg.evaluate('window.__dsm.state.noise')}")
@@ -336,6 +337,9 @@ try:
         pg.wait_for_selector("#quake-panel", state="visible", timeout=4000)
         pg.wait_for_timeout(300)
         shot(pg, "mobile-drum-quake.png")
+        top = pg.evaluate("document.getElementById('quake-panel').getBoundingClientRect().top + window.scrollY")
+        drum_bottom = pg.evaluate("document.querySelector('.drum-wrap').getBoundingClientRect().bottom + window.scrollY")
+        check("휴대폰: '무엇을 했나요?' 패널이 드럼 바로 아래", 0 <= top - drum_bottom < 40, f"drum bottom {drum_bottom:.0f}, panel top {top:.0f}")
         bg = pg.eval_on_selector("#quake-place", "e => getComputedStyle(e).backgroundColor + '|' + getComputedStyle(e).color")
         check("기기 자리 선택 상자는 진한 바탕에 밝은 글자", bg == "rgb(10, 44, 47)|rgb(244, 239, 226)", bg)
         hdr = pg.evaluate("getComputedStyle(document.querySelector('header.top')).position + '|' + document.querySelector('.tabs').getBoundingClientRect().height")

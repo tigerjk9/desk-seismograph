@@ -24,7 +24,7 @@ const state = {
   sessionMax: 0, recent: [], // 최근 0.3초 흔들림
   lastTick: 0,
   current: null, // 방금 지진 카드 id('무엇을 했나요?'를 여기에 붙인다)
-  lastWhat: '', // 같은 방법으로 여러 번 재므로 앞에 고른 방법을 다음 카드에도 붙인다
+  lastWhat: '', lastWhatAt: 0, // 같은 방법으로 여러 번 재므로 3분 안의 다음 카드에는 앞에 고른 방법을 붙인다
   station: null, // { start, peak, duration }
   delayBuf: [], // 가장 큰 흔들림·관측소 값은 0.25초 늦게 반영(손 닿기 직전 떨림을 뺄 수 있게)
   touches: [], // 센서 모드에서 사람이 기기를 만진 시각(초)
@@ -113,7 +113,7 @@ document.addEventListener('visibilitychange', () => {
 
 // ---------- 시작 ----------
 if (!window.isSecureContext) {
-  $('start-note').textContent = '움직임 센서는 https 주소에서만 켜져요. 이 주소에서는 연습하기만 될 수 있어요.';
+  $('start-note').textContent = '움직임 센서는 https 주소에서만 켜져요. 이 주소에서는 연습 모드만 쓸 수 있어요.';
 }
 
 $('start-sensor').addEventListener('click', async () => {
@@ -141,6 +141,8 @@ $('start-practice').addEventListener('click', () => { sound.ensure(); startPract
 
 function startPractice(msg) {
   if (state.source) state.source.stop();
+  state.calibrating = null;
+  $('calib').hidden = true;
   const src = new PracticeSource(onSample);
   setMode('practice', src);
   src.start();
@@ -162,7 +164,7 @@ function setMode(mode, src) {
   b.textContent = mode === 'sensor' ? '센서로 기록 중' : '연습 모드(흉내)';
   $('practice-tools').hidden = mode !== 'practice';
   const empty = $('drum-empty');
-  empty.textContent = mode === 'practice' ? '드럼을 누르면 쿵, 누른 채 끌면 드르륵. Space 키도 돼요.' : '책을 30cm 높이에서 책상에 떨어뜨려 보세요.';
+  empty.textContent = mode === 'practice' ? '드럼을 누르면 쿵, 누른 채 끌면 드르륵. Space 키도 돼요.' : '책을 한 뼘 높이에서 책상에 떨어뜨려 보세요.';
   empty.hidden = state.stamps.length > 0;
   drumCanvas.classList.toggle('practice', mode === 'practice');
 }
@@ -243,7 +245,7 @@ function onQuake(ev) {
   const no = cards.reduce((m, c) => Math.max(m, Number(c.no) || 0), 0) + 1;
   const card = {
     id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
-    no, name: `${no}번째 지진`, what: state.lastWhat,
+    no, name: `${no}번째 지진`, what: nowSec() - state.lastWhatAt < CARRY_SEC ? state.lastWhat : '',
     peak: Math.round(ev.peak * 1000) / 1000,
     level: fe.level,
     duration: Math.round(ev.duration * 100) / 100,
@@ -264,8 +266,10 @@ function onQuake(ev) {
   flash(fe);
   $('quake-no').textContent = card.name;
   $('quake-feel').textContent = `규모 느낌 ${fe.level}`;
-  $('quake-facts').textContent = `가장 큰 흔들림 ${f2(ev.peak)} m/s², ${ev.duration.toFixed(1)}초 동안. ${fe.label}.`;
+  $('quake-facts').textContent = `가장 큰 흔들림 ${f2(ev.peak)} m/s², ${ev.duration.toFixed(1)}초 동안 흔들렸어요.`;
+  $('quake-inherit').hidden = !card.what;
   syncChips(card.what);
+  $('sr-live').textContent = `${card.name}, 규모 느낌 ${fe.level}, ${fe.label}`;
   $('quake-panel').hidden = false;
 }
 
@@ -289,6 +293,7 @@ function traceFor(ev) {
 
 // ---------- 방금 지진: 무엇을 했나요? ----------
 const CHIPS = ['책 떨어뜨리기', '공 떨어뜨리기', '의자 끌기', '문 닫기', '걸어가기'];
+const CARRY_SEC = 180;
 const chipBox = $('quake-chips');
 for (const label of CHIPS) {
   const b = document.createElement('button');
@@ -308,6 +313,8 @@ function setWhat(what, fromInput = false) {
   c.what = what;
   store.saveCards(cards);
   state.lastWhat = what;
+  state.lastWhatAt = nowSec();
+  $('quake-inherit').hidden = true;
   const st = state.stamps.find((x) => x.cardId === c.id);
   if (st) st.name = what || c.name;
   syncChips(what, fromInput);
@@ -436,8 +443,7 @@ window.addEventListener('resize', resizeDrum);
 // 크게 보기: 교실 화면에 드럼·숫자만 크게(되는 브라우저는 전체 화면)
 function setBig(on) {
   document.body.classList.toggle('big-mode', on);
-  $('big-btn').setAttribute('aria-pressed', String(on));
-  $('big-btn').textContent = on ? '작게 보기' : '크게 보기';
+  $('big-btn').textContent = on ? '크게 보기 끄기' : '크게 보기';
   requestAnimationFrame(resizeDrum);
 }
 $('big-btn').addEventListener('click', async () => {
@@ -551,7 +557,7 @@ $('cards-clear').addEventListener('click', () => {
   if (!store.cards().length) return;
   if (!confirm('견주기 카드를 모두 지울까요? 되돌릴 수 없어요.')) return;
   store.saveCards([]);
-  state.stamps = []; state.current = null; $('quake-panel').hidden = true;
+  state.stamps = []; state.current = null; state.lastWhat = ''; $('quake-panel').hidden = true;
   renderCards(); updateCount();
 });
 
@@ -847,6 +853,7 @@ function setRole(role) {
   $('role-station').setAttribute('aria-pressed', String(role === 'station'));
   $('role-teacher').setAttribute('aria-pressed', String(role === 'teacher'));
   if (role === 'teacher') renderStations();
+  if (role === 'station' && scanner) stopCam(); // 숨은 웹캠이 켜진 채 남지 않게
 }
 $('role-station').addEventListener('click', () => setRole('station'));
 $('role-teacher').addEventListener('click', () => setRole('teacher'));

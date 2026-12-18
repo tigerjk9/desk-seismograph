@@ -42,12 +42,13 @@
       <div class="drum-wrap">
         <canvas id="drum" aria-label="종이 드럼 지진 기록. 가로는 시간, 세로는 책상의 떨림입니다." role="img"></canvas>
         <p class="drum-empty" id="drum-empty" hidden></p>
-        <div class="flash" id="flash" role="status" aria-live="polite" hidden>
+        <div class="flash" id="flash" aria-hidden="true" hidden>
           <span class="flash-level" id="flash-level"></span>
           <span class="flash-label" id="flash-label"></span>
         </div>
       </div>
 
+      <p class="sr-only" id="sr-live" aria-live="polite"></p>
       <p class="note wake" id="wake-note" hidden>이 브라우저는 화면을 켜 둘 수 없어요. 재는 동안 기기 설정에서 자동 잠금을 잠시 꺼 주세요.</p>
 
       <div class="toolbar">
@@ -78,7 +79,7 @@
         </label>
         <button id="calib-btn">고요 다시 맞추기</button>
         <button id="png-btn">기록 그림 저장</button>
-        <button id="big-btn" aria-pressed="false">크게 보기</button>
+        <button id="big-btn">크게 보기</button>
       </div>
 
       <details class="feel-help">
@@ -88,7 +89,8 @@
 
       <section class="quake-card" id="quake-panel" aria-labelledby="quake-title" hidden>
         <h2 id="quake-title"><span id="quake-no"></span> <span class="stamp-mini" id="quake-feel"></span></h2>
-        <p class="mono" id="quake-facts"></p>
+        <p class="facts" id="quake-facts"></p>
+        <p class="inherit" id="quake-inherit" hidden>앞 지진과 같은 방법으로 적었어요. 다르면 바꿔 주세요.</p>
         <fieldset class="chips" id="quake-chips">
           <legend>무엇을 했나요?</legend>
         </fieldset>
