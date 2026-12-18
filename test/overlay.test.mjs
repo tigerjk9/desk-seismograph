@@ -65,3 +65,23 @@ test('조사 고르기', () => {
   assert.equal(josa('', '은', '는'), '은(는)');
   assert.match(compareSentence({ peak: 2, duration: 1, trace: [2], dt: 0.02 }, { peak: 1, duration: 1, trace: [1], dt: 0.02 }, '책상 위', '내진 모형 위'), /^내진 모형 위는 /);
 });
+
+test('같은 방법끼리 짝짓기·알림·묶음', async () => {
+  const { defaultPair, pairWarning, groupStats, cardTitle } = await import('../js/overlay.js');
+  const cards = [
+    { id: 'd1', at: 1, place: '책상 위', what: '책 떨어뜨리기', peak: 2 },
+    { id: 'd2', at: 2, place: '책상 위', what: '의자 끌기', peak: 0.5 },
+    { id: 'm1', at: 3, place: '내진 모형 위', what: '책 떨어뜨리기', peak: 0.8 },
+  ];
+  // 가장 최근 '책상 위'(의자 끌기)가 아니라 같은 방법(책 떨어뜨리기) 카드와 짝짓는다
+  assert.deepEqual(defaultPair(cards), ['d1', 'm1']);
+  assert.equal(pairWarning(cards[0], cards[2]), '');
+  assert.match(pairWarning(cards[1], cards[2]), /방법이 달라요/);
+  assert.equal(pairWarning({ what: '' }, cards[2]), '');
+  const g = groupStats([...cards, { id: 'd3', at: 4, place: '책상 위', what: '책 떨어뜨리기', peak: 1 }]);
+  assert.equal(g.length, 1);
+  assert.deepEqual([g[0].what, g[0].place, g[0].n, g[0].mean, g[0].min, g[0].max], ['책 떨어뜨리기', '책상 위', 2, 1.5, 1, 2]);
+  assert.equal(cardTitle({ no: 3, name: '3번째 지진', what: '문 닫기' }), '3번째 · 문 닫기');
+  assert.equal(cardTitle({ no: 3, name: '3번째 지진', what: '' }), '3번째 지진');
+  assert.equal(cardTitle({ name: '12:00:01 지진', what: '옛 카드 설명' }), '12:00:01 지진');
+});

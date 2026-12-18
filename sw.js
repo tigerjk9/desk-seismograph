@@ -1,6 +1,6 @@
 // 책상 지진계 서비스 워커: 앱 껍데기를 미리 담아 두고, 인터넷이 끊겨도 같은 화면을 연다.
 // 고칠 때마다 VERSION을 올리면 옛 캐시를 지우고 새로 담는다. 모든 경로는 상대 경로(GitHub Pages 하위 경로에서도 동작).
-const VERSION = 'dsm-2026-12-18-6';
+const VERSION = 'dsm-2026-12-18-7';
 const SHELL = [
   './',
   './index.html',

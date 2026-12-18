@@ -95,17 +95,53 @@ export function compareSentence(A, B, nameA = 'A', nameB = 'B') {
   return `${josa(nameB, '은', '는')} ${peakPart}. ${durPart}.`;
 }
 
+/** 카드 제목: 새 카드(번호 있음)는 '무엇을 했나요'를, 옛 카드는 이름을 앞세운다. */
+export function cardTitle(c) {
+  if (c.no && c.what) return `${c.no}번째 · ${c.what}`;
+  return c.name || '';
+}
+
 /** 카드를 고를 때 보일 이름 */
 export function cardLabel(c) {
   const place = c.place ? ` · ${c.place}` : '';
-  return `${c.name}${place} · ${(Number(c.peak) || 0).toFixed(2)}`;
+  return `${cardTitle(c)}${place} · ${(Number(c.peak) || 0).toFixed(2)}`;
 }
 
-/** 처음 고를 두 카드: A는 '책상 위' 가장 최근, B는 '내진 모형 위' 가장 최근. 없으면 가장 최근 두 장. */
+/**
+ * 처음 고를 두 카드: B는 가장 최근 '내진 모형 위', A는 같은 방법으로 만든 가장 최근 '책상 위'.
+ * 같은 방법 짝이 없으면 가장 최근 '책상 위'와 '내진 모형 위', 그것도 없으면 가장 최근 두 장.
+ */
 export function defaultPair(cards) {
   const byTime = cards.slice().sort((x, y) => y.at - x.at);
+  const models = byTime.filter((c) => c.place === '내진 모형 위');
+  for (const b of models) {
+    if (!b.what) continue;
+    const a = byTime.find((c) => c.place === '책상 위' && c.what === b.what);
+    if (a) return [a.id, b.id];
+  }
   const a = byTime.find((c) => c.place === '책상 위');
-  const b = byTime.find((c) => c.place === '내진 모형 위');
-  if (a && b) return [a.id, b.id];
+  if (a && models[0]) return [a.id, models[0].id];
   return [byTime[1]?.id ?? byTime[0]?.id ?? null, byTime[0]?.id ?? null];
+}
+
+/** 만든 방법이 다른 두 카드를 견줄 때 한 줄 알림(같거나 모르면 빈 글). */
+export function pairWarning(A, B) {
+  if (!A || !B || !A.what || !B.what || A.what === B.what) return '';
+  return `두 카드는 지진을 만든 방법이 달라요(${A.what}, ${B.what}). 같은 방법끼리 견줘야 공정해요.`;
+}
+
+/** 같은 방법·같은 자리 카드가 두 장 넘게 모이면 횟수·평균·가장 작게~크게. */
+export function groupStats(cards) {
+  const m = new Map();
+  for (const c of cards) {
+    if (!c.what) continue;
+    const key = `${c.what}\u0000${c.place || ''}`;
+    if (!m.has(key)) m.set(key, { what: c.what, place: c.place || '', peaks: [] });
+    m.get(key).peaks.push(Number(c.peak) || 0);
+  }
+  return [...m.values()].filter((g) => g.peaks.length >= 2).map((g) => ({
+    what: g.what, place: g.place, n: g.peaks.length,
+    mean: g.peaks.reduce((a, b) => a + b, 0) / g.peaks.length,
+    min: Math.min(...g.peaks), max: Math.max(...g.peaks),
+  })).sort((x, y) => x.what.localeCompare(y.what, 'ko') || x.place.localeCompare(y.place, 'ko'));
 }

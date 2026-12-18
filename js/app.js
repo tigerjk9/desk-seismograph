@@ -2,7 +2,7 @@
 import { calibrate, excess, feel, QuakeDetector, linearFit, trendSentence } from './signal.js';
 import { DeviceSource, PracticeSource } from './sensor.js';
 import { drawDrum, drawMini, drawOverlay, clock } from './drum.js';
-import { sampleTrace, TRACE_DT, PRE_ROLL, traceDt, alignShift, stats, compareSentence, cardLabel, defaultPair } from './overlay.js';
+import { sampleTrace, TRACE_DT, PRE_ROLL, traceDt, alignShift, stats, compareSentence, cardLabel, cardTitle, defaultPair, pairWarning, groupStats } from './overlay.js';
 import { Sound } from './sound.js';
 import { store, upsertStation } from './store.js';
 import { encodeStation, decodeStation } from './codec.js';
@@ -23,7 +23,8 @@ const state = {
   paused: false, pausedAt: 0, rewind: 0,
   sessionMax: 0, recent: [], // 최근 0.3초 흔들림
   lastTick: 0,
-  pending: null, // 아직 카드로 남기지 않은 방금 지진
+  current: null, // 방금 지진 카드 id('무엇을 했나요?'를 여기에 붙인다)
+  lastWhat: '', // 같은 방법으로 여러 번 재므로 앞에 고른 방법을 다음 카드에도 붙인다
   station: null, // { start, peak, duration }
   delayBuf: [], // 가장 큰 흔들림·관측소 값은 0.25초 늦게 반영(손 닿기 직전 떨림을 뺄 수 있게)
   touches: [], // 센서 모드에서 사람이 기기를 만진 시각(초)
@@ -75,6 +76,7 @@ function showTab(name, focus = false) {
   resizeDrum();
 }
 for (const t of tabs) $(`tab-${t}`).addEventListener('click', () => showTab(t));
+for (const b of document.querySelectorAll('.go-drum')) b.addEventListener('click', () => showTab('drum', true));
 $('tab-drum').parentElement.addEventListener('keydown', (e) => {
   if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
   const cur = tabs.findIndex((t) => $(`tab-${t}`).getAttribute('aria-selected') === 'true');
@@ -111,7 +113,7 @@ document.addEventListener('visibilitychange', () => {
 
 // ---------- 시작 ----------
 if (!window.isSecureContext) {
-  $('start-note').textContent = '움직임 센서는 https 주소(또는 이 컴퓨터의 localhost)에서만 켜져요. 지금 주소에서는 연습하기만 될 수 있어요.';
+  $('start-note').textContent = '움직임 센서는 https 주소에서만 켜져요. 이 주소에서는 연습하기만 될 수 있어요.';
 }
 
 $('start-sensor').addEventListener('click', async () => {
@@ -121,12 +123,13 @@ $('start-sensor').addEventListener('click', async () => {
   const ok = await src.requestPermission();
   if (!ok) { startPractice('센서 사용을 허락받지 못했어요. 연습 모드로 시작할게요.'); return; }
   setMode('sensor', src);
+  if (!store.soundChosen()) applySound(false);
   src.start();
   keepAwake();
   setTimeout(() => {
     if (state.mode === 'sensor' && src.count < 5) {
       src.stop();
-      startPractice('이 기기에서는 움직임 센서 값이 들어오지 않아요(노트북·데스크톱일 수 있어요). 연습 모드로 바꿀게요.');
+      startPractice('이 기기에서는 센서 값이 들어오지 않아요. 연습 모드로 바꿀게요.');
     }
   }, 1500);
   $('start').hidden = true;
@@ -145,8 +148,11 @@ function startPractice(msg) {
   $('start').hidden = true;
   syncOverlays();
   if (msg) toast(msg, 4200);
-  startCalibration();
+  state.noise = { ...PRACTICE_NOISE };
+  detector.setNoise(state.noise);
 }
+// 연습 흉내의 바닥 잡음(±0.006 m/s² 고른 분포)을 고요 맞추기로 잰 값
+const PRACTICE_NOISE = { mean: 0.003, sd: 0.0022, threshold: 0.033, samples: 0, disturbed: false };
 
 function setMode(mode, src) {
   state.mode = mode;
@@ -155,7 +161,9 @@ function setMode(mode, src) {
   b.hidden = false;
   b.textContent = mode === 'sensor' ? '센서로 기록 중' : '연습 모드(흉내)';
   $('practice-tools').hidden = mode !== 'practice';
-  $('drum-hint').hidden = mode !== 'practice';
+  const empty = $('drum-empty');
+  empty.textContent = mode === 'practice' ? '드럼을 누르면 쿵, 누른 채 끌면 드르륵. Space 키도 돼요.' : '책을 30cm 높이에서 책상에 떨어뜨려 보세요.';
+  empty.hidden = state.stamps.length > 0;
   drumCanvas.classList.toggle('practice', mode === 'practice');
 }
 
@@ -178,8 +186,8 @@ function startCalibration() {
       $('calib').hidden = true;
       syncOverlays();
       toast(state.noise.disturbed
-        ? "고요 맞추기 중에 흔들림이 있었어요. 값이 이상하면 '고요 다시 맞추기'를 눌러요."
-        : `고요 맞추기 끝 — 바닥 떨림 ${f2(state.noise.mean)} m/s²를 빼고 잴게요.`, state.noise.disturbed ? 4200 : 2600);
+        ? "맞추는 동안 흔들림이 있었어요. 값이 이상하면 '고요 다시 맞추기'를 눌러 주세요."
+        : '준비됐어요. 이제 지진을 만들어 보세요.', state.noise.disturbed ? 4200 : 2600);
     }
   }, 200);
 }
@@ -231,24 +239,47 @@ function onSample({ t, v, mag }) {
 
 function onQuake(ev) {
   const fe = feel(ev.peak);
-  const stamp = { ...ev, level: fe.level, label: fe.label, name: '' };
-  state.stamps.push(stamp);
+  const cards = store.cards();
+  const no = cards.reduce((m, c) => Math.max(m, Number(c.no) || 0), 0) + 1;
+  const card = {
+    id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    no, name: `${no}번째 지진`, what: state.lastWhat,
+    peak: Math.round(ev.peak * 1000) / 1000,
+    level: fe.level,
+    duration: Math.round(ev.duration * 100) / 100,
+    at: Math.round((ev.peakAt + state.wallOffset) * 1000),
+    trace: traceFor(ev),
+    dt: TRACE_DT,
+    place: $('quake-place').value,
+  };
+  state.stamps.push({ ...ev, level: fe.level, label: fe.label, name: card.what || card.name, cardId: card.id });
   if (state.station) state.station.duration = Math.max(state.station.duration, ev.duration);
-  $('last-val').textContent = `규모 느낌 ${fe.level} · ${f2(ev.peak)} m/s² · ${ev.duration.toFixed(1)}초 (${clock((ev.peakAt + state.wallOffset) * 1000)})`;
-  const form = $('quake-form');
-  if (!form.hidden && state.pending) {
-    // 카드를 쓰는 중이면 그 카드는 그대로 두고, 새 지진은 드럼 도장으로만 남긴다
-    toast(`새 지진도 드럼에 기록됐어요(규모 느낌 ${fe.level}). 지금 카드는 앞 지진이에요.`);
-    return;
-  }
-  state.pending = { stamp, trace: traceFor(ev) };
+  cards.push(card);
+  store.saveCards(cards); // 저장이 막히면 store.onFail이 한 번 알린다
+  state.current = card.id;
+  updateCount();
+  $('drum-empty').hidden = true;
+  $('last-val').textContent = `규모 느낌 ${fe.level}`;
+  $('last-sub').textContent = `${f2(ev.peak)} m/s² · ${ev.duration.toFixed(1)}초`;
+  flash(fe);
+  $('quake-no').textContent = card.name;
   $('quake-feel').textContent = `규모 느낌 ${fe.level}`;
-  $('quake-facts').textContent = `가장 큰 흔들림 ${f2(ev.peak)} m/s² · ${ev.duration.toFixed(1)}초 동안 · ${fe.label}`;
-  $('quake-name').value = '';
-  $('quake-what').value = ''; // '기기는 어디에?'는 앞 값을 그대로 둔다(같은 자리에서 여러 번 재므로)
-  form.hidden = false;
-  form.scrollIntoView({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
-  toast(`지진 기록: 규모 느낌 ${fe.level} — ${fe.label}`);
+  $('quake-facts').textContent = `가장 큰 흔들림 ${f2(ev.peak)} m/s², ${ev.duration.toFixed(1)}초 동안. ${fe.label}.`;
+  syncChips(card.what);
+  $('quake-panel').hidden = false;
+}
+
+/** 드럼 위에 '규모 느낌' 도장을 크게 잠깐 띄운다(교실 화면에서 가장 신나는 순간). */
+function flash(fe) {
+  const el = $('flash');
+  $('flash-level').textContent = `규모 느낌 ${fe.level}`;
+  $('flash-label').textContent = fe.label;
+  el.hidden = false;
+  el.classList.remove('pop');
+  void el.offsetWidth; // 애니메이션 다시 시작
+  el.classList.add('pop');
+  clearTimeout(flash.t);
+  flash.t = setTimeout(() => (el.hidden = true), 2600);
 }
 
 /** 카드용 떨림: 지진 시작 0.3초 전 ~ 끝 0.5초 뒤를 0.02초 칸으로(겹쳐 보기에서 같은 시간 눈금으로 쓴다). */
@@ -256,34 +287,41 @@ function traceFor(ev) {
   return sampleTrace(state.ts, state.vs, ev.start - PRE_ROLL, ev.end + 0.5, TRACE_DT);
 }
 
-// ---------- 방금 지진 → 카드 ----------
-$('quake-form').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const p = state.pending;
-  if (!p) return;
-  const name = $('quake-name').value.trim() || `${clock((p.stamp.peakAt + state.wallOffset) * 1000)} 지진`;
-  const what = $('quake-what').value.trim();
-  p.stamp.name = name;
+// ---------- 방금 지진: 무엇을 했나요? ----------
+const CHIPS = ['책 떨어뜨리기', '공 떨어뜨리기', '의자 끌기', '문 닫기', '걸어가기'];
+const chipBox = $('quake-chips');
+for (const label of CHIPS) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'chip'; b.textContent = label;
+  b.setAttribute('aria-pressed', 'false');
+  b.addEventListener('click', () => setWhat(b.getAttribute('aria-pressed') === 'true' ? '' : label));
+  chipBox.append(b);
+}
+function syncChips(what, fromInput = false) {
+  for (const b of chipBox.querySelectorAll('.chip')) b.setAttribute('aria-pressed', String(b.textContent === what));
+  if (!fromInput) $('quake-what').value = CHIPS.includes(what) ? '' : what;
+}
+function setWhat(what, fromInput = false) {
   const cards = store.cards();
-  cards.push({
-    id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
-    name, what,
-    peak: Math.round(p.stamp.peak * 1000) / 1000,
-    level: p.stamp.level,
-    duration: Math.round(p.stamp.duration * 100) / 100,
-    at: Math.round((p.stamp.peakAt + state.wallOffset) * 1000),
-    trace: p.trace,
-    dt: TRACE_DT,
-    place: $('quake-place').value,
-  });
-  const saved = store.saveCards(cards);
-  toast(saved ? `'${name}' 카드를 남겼어요. 지진 견주기에서 볼 수 있어요.`
-    : `'${name}' 카드를 남겼어요. 다만 이 브라우저에는 저장되지 않아 새로고침하면 사라져요.`, saved ? 2600 : 4200);
-  state.pending = null;
-  $('quake-form').hidden = true;
+  const c = cards.find((x) => x.id === state.current);
+  if (!c) return;
+  c.what = what;
+  store.saveCards(cards);
+  state.lastWhat = what;
+  const st = state.stamps.find((x) => x.cardId === c.id);
+  if (st) st.name = what || c.name;
+  syncChips(what, fromInput);
+}
+$('quake-what').addEventListener('input', (e) => setWhat(e.target.value.trim(), true));
+$('quake-drop').addEventListener('click', () => {
+  const id = state.current;
+  store.saveCards(store.cards().filter((x) => x.id !== id));
+  state.stamps = state.stamps.filter((x) => x.cardId !== id);
+  state.current = null;
+  $('quake-panel').hidden = true;
   updateCount();
+  toast('이 지진은 카드에서 뺐어요.');
 });
-$('quake-skip').addEventListener('click', () => { state.pending = null; $('quake-form').hidden = true; });
 
 // ---------- 연습 모드 조작 ----------
 function thump() { if (state.mode === 'practice' && !state.paused) state.source.thump(1); }
@@ -317,7 +355,7 @@ $('mic-btn').addEventListener('click', async () => {
   }
   const ok = await state.source?.startMic();
   btn.setAttribute('aria-pressed', String(!!ok));
-  toast(ok ? '마이크 소리 크기만 흔들림으로 바꿔요. 녹음하거나 보내지 않아요.' : '마이크를 켜지 못했어요. 누르기·끌기로 흉내 내 보세요.', 3600);
+  toast(ok ? '소리 크기만 흔들림으로 바꿔요. 녹음은 하지 않아요.' : '마이크를 켜지 못했어요. 드럼을 누르거나 끌어 보세요.', 3600);
 });
 
 // ---------- 멈춤·되감기·감도·소리·그림 ----------
@@ -395,6 +433,25 @@ function resizeDrum() {
   drumCanvas.height = drumSize.h;
 }
 window.addEventListener('resize', resizeDrum);
+// 크게 보기: 교실 화면에 드럼·숫자만 크게(되는 브라우저는 전체 화면)
+function setBig(on) {
+  document.body.classList.toggle('big-mode', on);
+  $('big-btn').setAttribute('aria-pressed', String(on));
+  $('big-btn').textContent = on ? '작게 보기' : '크게 보기';
+  requestAnimationFrame(resizeDrum);
+}
+$('big-btn').addEventListener('click', async () => {
+  const on = !document.body.classList.contains('big-mode');
+  setBig(on);
+  try {
+    if (on && document.documentElement.requestFullscreen && !document.fullscreenElement) await document.documentElement.requestFullscreen();
+    if (!on && document.fullscreenElement) await document.exitFullscreen();
+  } catch { /* 전체 화면을 막은 브라우저: 크게 보기만 */ }
+});
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && document.body.classList.contains('big-mode')) setBig(false); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('big-mode')) setBig(false); });
+/** 프로젝터처럼 넓은 화면에서는 드럼 글자를 키운다(교실 뒤에서도 읽히게). */
+function fontScale() { return document.body.classList.contains('big-mode') ? 2 : drumSize.cssW >= 1100 ? 1.5 : 1; }
 function windowSec() { return Math.max(5, Math.min(12, (drumSize.cssW || 800) / 110)); }
 function viewEnd() { return state.paused ? state.pausedAt - state.rewind : nowSec(); }
 function drumOpts(w, h, dpr, end) {
@@ -402,6 +459,7 @@ function drumOpts(w, h, dpr, end) {
   return {
     w, h, dpr, ts: state.ts, vs: state.vs, viewEnd: end, windowSec: windowSec(), gain: g === 'auto' ? 'auto' : Number(g),
     wallOffset: state.wallOffset, stamps: state.stamps, splats: state.splats, threshold: state.noise.threshold,
+    fontScale: fontScale(),
   };
 }
 
@@ -444,20 +502,22 @@ function renderCards() {
   $('cards-empty').hidden = cards.length > 0;
   cards.forEach((c, i) => {
     const el = document.createElement('article');
-    el.className = `card${i === 0 ? ' top' : ''}`;
-    const h = document.createElement('h3'); h.textContent = c.name;
+    el.className = `card${i === 0 ? ' card--first' : ''}`;
+    const h = document.createElement('h3'); h.textContent = c.no ? (c.what || c.name) : c.name;
     const rank = document.createElement('span'); rank.className = 'rank'; rank.textContent = `${i + 1}위`;
-    const what = document.createElement('p'); what.className = 'what'; what.textContent = c.what || '';
+    const what = document.createElement('p'); what.className = 'what'; what.textContent = c.no ? (c.what ? c.name : '') : (c.what || '');
     const place = document.createElement('span'); place.className = 'place'; place.textContent = c.place || '';
     place.hidden = !c.place;
     const mini = document.createElement('canvas'); mini.className = 'mini'; mini.setAttribute('aria-hidden', 'true');
     const facts = document.createElement('div'); facts.className = 'facts';
-    facts.textContent = `${f2(c.peak)} m/s² · ${Number(c.duration).toFixed(1)}초 · ${clock(c.at)}`;
+    facts.textContent = `${f2(c.peak)} m/s² · ${Number(c.duration).toFixed(1)}초`;
     const seal = document.createElement('span'); seal.className = 'seal'; seal.textContent = `규모 느낌 ${c.level}`;
     const del = document.createElement('button'); del.className = 'del'; del.textContent = '지우기';
-    del.setAttribute('aria-label', `${c.name} 카드 지우기`);
+    del.setAttribute('aria-label', `${cardTitle(c)} 카드 지우기`);
     del.addEventListener('click', () => {
       store.saveCards(store.cards().filter((x) => x.id !== c.id));
+      state.stamps = state.stamps.filter((x) => x.cardId !== c.id);
+      if (state.current === c.id) { state.current = null; $('quake-panel').hidden = true; }
       renderCards(); updateCount();
     });
     el.append(rank, h, place, what, mini, facts, seal, del);
@@ -465,12 +525,21 @@ function renderCards() {
     requestAnimationFrame(() => drawMini(mini, c.trace));
   });
   renderVerdict(cards);
+  const groups = groupStats(cards);
+  $('groups').hidden = !groups.length;
+  $('group-rows').replaceChildren(...groups.map((g) => {
+    const tr = document.createElement('tr');
+    [`${g.what}${g.place ? ` · ${g.place}` : ''}`, `${g.n}번`, f2(g.mean), `${f2(g.min)} ~ ${f2(g.max)}`].forEach((v) => {
+      const td = document.createElement('td'); td.textContent = v; tr.append(td);
+    });
+    return tr;
+  }));
 }
 
 function renderVerdict(sorted = store.cards().slice().sort((a, b) => b.peak - a.peak)) {
   const pred = $('predict').value.trim();
   const v = $('verdict');
-  if (!sorted.length) { v.textContent = pred ? `예측: ${pred} — 이제 지진을 만들어 확인해 봐요.` : ''; return; }
+  if (!sorted.length) { v.textContent = pred ? `예측: ${pred}. 이제 지진을 만들어 확인해 봐요.` : ''; return; }
   const top = sorted[0];
   const topLabel = top.what || top.name;
   if (!pred) { v.textContent = `지금까지 가장 큰 지진: ${topLabel} (${f2(top.peak)} m/s²)`; return; }
@@ -482,6 +551,7 @@ $('cards-clear').addEventListener('click', () => {
   if (!store.cards().length) return;
   if (!confirm('견주기 카드를 모두 지울까요? 되돌릴 수 없어요.')) return;
   store.saveCards([]);
+  state.stamps = []; state.current = null; $('quake-panel').hidden = true;
   renderCards(); updateCount();
 });
 
@@ -493,13 +563,14 @@ function ovSeries(cards) {
   const byId = new Map(cards.map((c) => [c.id, c]));
   const A = byId.get($('ov-a').value), B = byId.get($('ov-b').value);
   const mode = document.querySelector('input[name="ov-align"]:checked')?.value || 'peak';
-  const mk = (card, color, tag) => card && { card, dt: traceDt(card), shift: alignShift(card, mode), color, label: `${tag}: ${card.name}${card.place ? ` (${card.place})` : ''}` };
+  const mk = (card, color, tag) => card && { card, dt: traceDt(card), shift: alignShift(card, mode), color, label: `${tag}: ${cardTitle(card)}${card.place ? ` (${card.place})` : ''}` };
   return { A, B, series: [mk(A, OV.a, 'A'), B && B !== A ? mk(B, OV.b, 'B') : null] };
 }
 function renderOverlay() {
   const cards = store.cards();
   const enough = cards.length >= 2;
   $('ov-empty').hidden = enough;
+  $('ov-tools').hidden = !enough;
   const has = (id) => id && cards.some((c) => c.id === id);
   const [da, db] = defaultPair(cards);
   const pick = { a: has(ovPicked.a) ? ovPicked.a : null, b: has(ovPicked.b) ? ovPicked.b : null };
@@ -532,7 +603,7 @@ function drawOv() {
     if (!c) continue;
     const s = stats(c);
     const tr = document.createElement('tr');
-    [`${tag} ${ovName(c)}`, f2(s.peak), s.duration.toFixed(1), f2(s.total)].forEach((v) => {
+    [`${tag} ${ovName(c)}`, f2(s.peak), s.duration.toFixed(1)].forEach((v) => {
       const td = document.createElement('td'); td.textContent = v; tr.append(td);
     });
     rows.append(tr);
@@ -540,6 +611,9 @@ function drawOv() {
   $('ov-sentence').textContent = A && B && A !== B
     ? compareSentence(A, B, ovName(A) === ovName(B) ? 'A' : ovName(A), ovName(A) === ovName(B) ? 'B' : ovName(B))
     : A ? 'B에 다른 카드를 골라 주세요.' : '';
+  const warn = A && B && A !== B ? pairWarning(A, B) : '';
+  $('ov-warn').textContent = warn;
+  $('ov-warn').hidden = !warn;
   drawRealMine(A);
 }
 for (const k of ['a', 'b']) $(`ov-${k}`).addEventListener('change', (e) => { ovPicked[k] = e.target.value; drawOv(); });
@@ -557,7 +631,7 @@ $('ov-png').addEventListener('click', () => {
   m.font = FOOT_FONT;
   const lines = [];
   let line = '';
-  for (const word of `책상 지진계 겹쳐 보기 — ${$('ov-sentence').textContent}`.split(' ')) {
+  for (const word of `책상 지진계 겹쳐 보기. ${$('ov-sentence').textContent}`.split(' ')) {
     const tryLine = line ? `${line} ${word}` : word;
     if (line && m.measureText(tryLine).width > w - 48) { lines.push(line); line = word; } else line = tryLine;
   }
@@ -604,9 +678,9 @@ function drawRealMine(A) {
   const r = cv.getBoundingClientRect();
   if (!r.width) return;
   cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
-  const series = A ? [{ card: A, dt: traceDt(A), shift: alignShift(A, 'start'), color: OV.a, label: `A: ${A.name}` }] : [];
+  const series = A ? [{ card: A, dt: traceDt(A), shift: alignShift(A, 'start'), color: OV.a, label: `A: ${cardTitle(A)}` }] : [];
   drawOverlay(cv.getContext('2d'), { w: cv.width, h: cv.height, dpr, series });
-  $('mine-cap').textContent = A ? `우리 교실 기록(A): ${A.name}${A.place ? ` · ${A.place}` : ''} · ${f2(A.peak)} m/s²` : '우리 교실 기록(A)';
+  $('mine-cap').textContent = A ? `우리 교실 기록(A): ${cardTitle(A)}${A.place ? `, ${A.place}` : ''}, ${f2(A.peak)} m/s²` : '우리 교실 기록(A)';
 }
 
 // ---------- 관측망 ----------
@@ -658,7 +732,7 @@ function addStation(st, how) {
   renderStations();
   const what = r.replaced ? `${r.name} 결과를 새 값으로 바꿨어요`
     : r.renamed ? `이름이 같은 관측소가 있어 '${r.name}'(으)로 받았어요` : `${r.name} 결과를 받았어요`;
-  toast(`${what} (${st.distance}m, ${f2(st.peak)} m/s²)${how ? ` — ${how}` : ''}${saved ? '' : ' · 이 브라우저에는 저장되지 않아요'}`, 3200);
+  toast(`${what} (${st.distance}m, ${f2(st.peak)} m/s²)${saved ? '' : '. 이 브라우저에는 저장되지 않아요'}`, 3200);
 }
 function onQrText(text) {
   const st = decodeStation(text);
@@ -684,7 +758,7 @@ $('cam-btn').addEventListener('click', async () => {
     if (scanner !== sc || $('view-network').hidden || document.hidden) { sc.stop(); return; } // 켜는 사이 화면을 옮겼으면 바로 끈다
     $('cam-btn').setAttribute('aria-pressed', 'true');
     $('cam-btn').textContent = '웹캠 끄기';
-    $('cam-note').textContent = '관측소 QR을 웹캠 앞에 하나씩 보여 주세요. 영상은 남기지 않아요.';
+    $('cam-note').textContent = '관측소 QR을 웹캠 앞에 하나씩 보여 주세요.';
   } catch {
     sc.stop();
     if (scanner === sc) {
@@ -700,7 +774,7 @@ function stopCam() {
   scanner = null;
   $('cam-btn').setAttribute('aria-pressed', 'false');
   $('cam-btn').textContent = '웹캠으로 QR 읽기';
-  $('cam-note').textContent = '웹캠 영상은 QR을 읽는 데만 쓰고 남기지 않아요.';
+  $('cam-note').textContent = '';
 }
 
 $('qr-file').addEventListener('change', async (e) => {
@@ -728,7 +802,7 @@ $('manual-form').addEventListener('submit', (e) => {
     at: Date.now(),
   };
   if (!Number.isFinite(st.distance) || !Number.isFinite(st.peak)) return;
-  addStation(st, '직접 적음');
+  addStation(st);
 });
 
 $('st-clear').addEventListener('click', () => {
@@ -741,6 +815,7 @@ $('st-clear').addEventListener('click', () => {
 function renderStations() {
   const list = store.stations();
   const tbody = $('st-rows');
+  $('st-table').hidden = !list.length;
   tbody.replaceChildren();
   for (const s of list) {
     const tr = document.createElement('tr');
@@ -765,6 +840,16 @@ function renderStations() {
   $('trend').textContent = list.length ? trendSentence(fit) : '';
 }
 window.addEventListener('resize', () => { if (!$('view-network').hidden) renderStations(); });
+
+// 휴대폰에서는 관측소·선생님 중 한 쪽만 보여 준다(넓은 화면은 둘 다)
+function setRole(role) {
+  $('net-grid').dataset.role = role;
+  $('role-station').setAttribute('aria-pressed', String(role === 'station'));
+  $('role-teacher').setAttribute('aria-pressed', String(role === 'teacher'));
+  if (role === 'teacher') renderStations();
+}
+$('role-station').addEventListener('click', () => setRole('station'));
+$('role-teacher').addEventListener('click', () => setRole('teacher'));
 
 // ---------- 시작 ----------
 export function boot() {

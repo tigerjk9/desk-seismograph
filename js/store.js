@@ -35,6 +35,8 @@ export const store = {
   me: () => { const m = read(KEYS.me, null); return m && typeof m === 'object' ? m : { name: '', distance: 0 }; },
   saveMe: (me) => write(KEYS.me, me),
   sound: () => read(KEYS.sound, true) !== false,
+  /** 사람이 소리를 직접 켜거나 끈 적이 있는지(없으면 모드에 맞는 기본값을 쓴다) */
+  soundChosen: () => read(KEYS.sound, null) !== null,
   saveSound: (on) => write(KEYS.sound, !!on),
   /** 처음으로 저장에 실패했을 때 한 번 부른다. */
   onFail: (f) => listeners.push(f),
