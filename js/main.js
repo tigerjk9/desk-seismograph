@@ -19,7 +19,7 @@ if ('serviceWorker' in navigator && window.isSecureContext && !new URLSearchPara
     if (noted) return;
     noted = true;
     const el = document.getElementById('toast');
-    if (el) { el.textContent = '새 판을 받아 두었어요. 다음에 열면 바뀌어요.'; el.hidden = false; setTimeout(() => { el.hidden = true; }, 4200); }
+    if (el) { el.textContent = '새 버전을 받아 두었어요. 다음에 열면 바뀌어요.'; el.hidden = false; setTimeout(() => { el.hidden = true; }, 4200); }
   };
   // 이 화면이 넘어가자고 했거나 아직 안 만졌을 때만 다시 연다(다른 탭이 넘긴 경우 쓰던 화면은 그대로)
   sw.addEventListener('controllerchange', () => { if (hadController && (asked || !touched)) location.reload(); });
