@@ -1,0 +1,7 @@
+{
+  "name": "desk-seismograph",
+  "private": true,
+  "type": "module",
+  "description": "책상 지진계 — 순수 함수(신호 처리·사건 찾기·QR 글자열) 시험만 node로 돌린다. 화면은 빌드 없이 index.html을 정적 서버로 연다.",
+  "scripts": { "test": "node --test test/*.test.mjs" }
+}

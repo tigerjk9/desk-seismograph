@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>책상 지진계</title>
+  <meta name="description" content="휴대폰을 책상에 눕히면 가속도 센서가 바늘이 되어 책상의 떨림을 종이 드럼에 그려 주는 교실 지진 관측소">
+  <meta name="theme-color" content="#0e3b3f">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1><span class="logo" aria-hidden="true">〰</span> 책상 지진계</h1>
+    <nav class="tabs" role="tablist" aria-label="화면">
+      <button role="tab" id="tab-drum" aria-controls="view-drum" aria-selected="true">종이 드럼</button>
+      <button role="tab" id="tab-compare" aria-controls="view-compare" aria-selected="false" tabindex="-1">지진 견주기 <span class="count" id="card-count" hidden></span></button>
+      <button role="tab" id="tab-overlay" aria-controls="view-overlay" aria-selected="false" tabindex="-1">겹쳐 보기</button>
+      <button role="tab" id="tab-network" aria-controls="view-network" aria-selected="false" tabindex="-1">관측망</button>
+    </nav>
+    <div class="status">
+      <span class="badge" id="mode-badge" hidden></span>
+      <button class="icon-btn" id="sound-btn" aria-pressed="true" title="흔들림 소리 켜고 끄기">소리 켬</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- 1. 종이 드럼 -->
+    <section id="view-drum" class="view" role="tabpanel" aria-labelledby="tab-drum">
+      <div class="readouts" aria-live="off">
+        <div class="readout"><span class="k">지금 흔들림</span><span class="v mono" id="now-val">0.00</span><span class="u">m/s²</span></div>
+        <div class="readout"><span class="k">가장 큰 흔들림</span><span class="v mono" id="max-val">0.00</span><span class="u">m/s²</span></div>
+        <div class="readout wide"><span class="k">마지막 지진</span><span class="v" id="last-val">아직 없어요</span></div>
+      </div>
+
+      <div class="drum-wrap">
+        <canvas id="drum" aria-label="종이 드럼 지진 기록. 가로는 시간, 세로는 책상의 떨림입니다." role="img"></canvas>
+        <p class="drum-hint" id="drum-hint" hidden>드럼을 누르면 '쿵', 끌면 '드르륵'</p>
+      </div>
+
+      <p class="note wake" id="wake-note" hidden>화면이 꺼지면 기록이 멈춰요. 이 브라우저는 화면 켜 두기를 못 하니, 기기 설정에서 <strong>자동 잠금(화면 꺼짐)</strong>을 잠시 꺼 주세요.</p>
+
+      <div class="toolbar">
+        <div class="practice" id="practice-tools" hidden>
+          <button class="big" id="thump-btn">쿵! 책상 치기 <kbd>Space</kbd></button>
+          <button id="mic-btn" aria-pressed="false">마이크로 흉내</button>
+        </div>
+        <button id="pause-btn" aria-pressed="false">기록 멈춤</button>
+        <label class="rewind" id="rewind-wrap" hidden>되감기
+          <input type="range" id="rewind" min="0" max="0" step="0.1" value="0" aria-describedby="rewind-out">
+          <output id="rewind-out" class="mono">지금</output>
+        </label>
+        <label>감도
+          <select id="gain">
+            <option value="auto" selected>자동</option>
+            <option value="1">1배</option>
+            <option value="3">3배</option>
+            <option value="10">10배</option>
+          </select>
+        </label>
+        <button id="calib-btn">고요 다시 맞추기</button>
+        <button id="png-btn">기록 그림 저장</button>
+      </div>
+
+      <p class="note feel-note"><strong>규모 느낌</strong>은 진짜 지진 규모가 아니라, 이 책상이 흔들린 정도를 0~7로 나눈 거예요. 진짜 지진에서 장소마다 다른 흔들림의 세기는 '진도'라고 해요.</p>
+
+      <form class="quake-card" id="quake-form" hidden>
+        <h2>방금 지진이 기록됐어요 <span class="stamp-mini" id="quake-feel"></span></h2>
+        <p class="mono" id="quake-facts"></p>
+        <div class="row">
+          <label>지진 이름 <input id="quake-name" maxlength="20" placeholder="예: 사전 떨어뜨리기 지진" autocomplete="off"></label>
+          <label>무엇을 했나요? <input id="quake-what" maxlength="40" placeholder="예: 30cm에서 국어사전을 떨어뜨림" autocomplete="off"></label>
+          <label>기기는 어디에? <select id="quake-place">
+            <option>책상 위</option>
+            <option>내진 모형 위</option>
+            <option>바닥</option>
+            <option>그 밖</option>
+          </select></label>
+        </div>
+        <div class="row actions">
+          <button type="submit" class="primary">견주기 카드로 남기기</button>
+          <button type="button" id="quake-skip">남기지 않기</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- 2. 지진 견주기 -->
+    <section id="view-compare" class="view" role="tabpanel" aria-labelledby="tab-compare" hidden>
+      <div class="panel predict">
+        <h2>먼저 예측해요</h2>
+        <label>손대지 않고 가장 큰 지진을 만들 방법은?
+          <input id="predict" maxlength="40" placeholder="예: 의자 끌기" autocomplete="off">
+        </label>
+        <p class="verdict" id="verdict"></p>
+      </div>
+      <div class="cards" id="cards"></div>
+      <p class="note">규모 느낌은 진짜 지진 규모가 아니라 책상이 흔들린 정도를 나눈 단계예요.</p>
+      <p class="empty" id="cards-empty">아직 카드가 없어요. 종이 드럼에서 지진을 만들고 '견주기 카드로 남기기'를 눌러요.</p>
+      <div class="panel rules">
+        <h2>안전 약속</h2>
+        <ul>
+          <li><strong>손대지 않고</strong> 만들어요 — 책상을 세게 치거나 발을 세게 구르지 않아요.</li>
+          <li>책·공은 <strong>30cm 이하</strong>에서 떨어뜨려요.</li>
+          <li>휴대폰·태블릿은 <strong>책상 가운데</strong>에 눕혀 두고 들고 흔들지 않아요.</li>
+        </ul>
+      </div>
+      <div class="row end"><button id="cards-clear" class="danger">카드 모두 지우기</button></div>
+    </section>
+
+    <!-- 3. 겹쳐 보기 -->
+    <section id="view-overlay" class="view" role="tabpanel" aria-labelledby="tab-overlay" hidden>
+      <div class="panel steps">
+        <h2>내진 설계 실험: 전·후 견주기</h2>
+        <ol>
+          <li>기기를 <strong>책상 위</strong>에 두고 지진을 만든 뒤, '기기는 어디에?'를 <strong>책상 위</strong>로 골라 카드로 남겨요.</li>
+          <li>스펀지·고무줄·빨대 받침으로 만든 <strong>내진 모형 위</strong>에 기기를 올리고, <strong>같은 방법·같은 높이</strong>로 지진을 만들어 '내진 모형 위' 카드로 남겨요.</li>
+          <li>여기서 두 카드를 겹쳐 보고, 모형이 흔들림을 얼마나 줄였는지 말해 봐요.</li>
+        </ol>
+        <p class="note">같은 방법으로 3번씩 재 보면 더 믿을 만해요. 기기는 같은 것을 써요.</p>
+      </div>
+      <div class="row ov-pick">
+        <label><span class="swatch a" aria-hidden="true"></span>A(기준) <select id="ov-a"></select></label>
+        <label><span class="swatch b" aria-hidden="true"></span>B(견줄 것) <select id="ov-b"></select></label>
+        <fieldset class="align">
+          <legend>맞추기</legend>
+          <label><input type="radio" name="ov-align" value="peak" checked> 가장 큰 흔들림</label>
+          <label><input type="radio" name="ov-align" value="start"> 시작</label>
+        </fieldset>
+      </div>
+      <canvas id="ov-canvas" role="img" aria-label="두 지진 기록을 겹친 그림. A는 붉은 선, B는 파란 선입니다."></canvas>
+      <p class="ov-sentence" id="ov-sentence" aria-live="polite"></p>
+      <table class="ov-table">
+        <thead><tr><th></th><th>가장 큰 흔들림(m/s²)</th><th>흔들린 시간(초)</th><th>흔들림 총량(m/s²·초)</th></tr></thead>
+        <tbody id="ov-rows"></tbody>
+      </table>
+      <p class="note">흔들림 총량은 떨림 크기를 시간으로 더한 값이에요. 오래·크게 흔들릴수록 커요. 같은 기기로 잰 카드끼리 견줘야 공정해요.</p>
+      <div class="row"><button id="ov-png">겹친 그림 저장</button></div>
+      <p class="empty" id="ov-empty">견줄 카드가 두 장 이상 있어야 해요. 종이 드럼에서 지진을 만들고 카드로 남겨요.</p>
+
+      <div class="panel real">
+        <h2>진짜 지진 기록과 나란히</h2>
+        <p>기상청 등에서 공개한 진짜 지진의 파형(지진계 기록) 그림을 내려받아 불러오면, A 기록과 나란히 볼 수 있어요. 그림은 이 화면에만 보이고 저장하거나 보내지 않아요.</p>
+        <div class="row">
+          <label class="file-btn">지진 기록 그림 불러오기 <input type="file" id="real-file" accept="image/*"></label>
+          <label>그림 설명 <input id="real-caption" maxlength="60" placeholder="예: 어느 지진, 어느 관측소 기록" autocomplete="off"></label>
+        </div>
+        <div class="side" id="real-side" hidden>
+          <figure><img id="real-img" alt="불러온 진짜 지진 기록 그림"><figcaption id="real-cap">진짜 지진 기록</figcaption></figure>
+          <figure><canvas id="real-mine" role="img" aria-label="우리 교실 A 기록"></canvas><figcaption id="mine-cap">우리 교실 기록(A)</figcaption></figure>
+        </div>
+        <p class="note">진짜 지진계도 이 앱처럼 땅의 떨림을 시간 순서로 그려요. 다만 진짜 지진은 수십 초~몇 분 동안 흔들리고, 가로 눈금(시간)과 세로 눈금(세기)이 우리 그림과 달라요.</p>
+      </div>
+    </section>
+
+    <!-- 4. 관측망 -->
+    <section id="view-network" class="view" role="tabpanel" aria-labelledby="tab-network" hidden>
+      <div class="net-grid">
+        <div class="panel station">
+          <h2>이 기기는 관측소</h2>
+          <div class="row">
+            <label>이름 <input id="st-name" maxlength="16" placeholder="비우면 '거리m 관측소'" autocomplete="off"></label>
+            <label>지진에서 거리 <span class="inline"><input id="st-dist" type="number" min="0" max="100" step="0.5" value="0" inputmode="decimal"> m</span></label>
+          </div>
+          <div class="row">
+            <button id="st-start" class="primary">측정 시작</button>
+            <span class="mono st-live" id="st-live">측정 전</span>
+          </div>
+          <div class="row"><button id="st-qr">결과 QR 띄우기</button></div>
+          <div class="qr-box" id="qr-box" hidden>
+            <canvas id="qr" width="10" height="10" aria-label="관측소 결과 QR"></canvas>
+            <p class="mono" id="qr-text"></p>
+          </div>
+        </div>
+
+        <div class="panel collect">
+          <h2>교사 화면: 결과 모으기</h2>
+          <div class="row">
+            <button id="cam-btn" aria-pressed="false">웹캠으로 QR 읽기</button>
+            <label class="file-btn">QR 사진으로 읽기 <input type="file" id="qr-file" accept="image/*"></label>
+          </div>
+          <video id="cam" playsinline muted hidden></video>
+          <p class="note" id="cam-note">웹캠 영상은 QR을 읽는 데만 쓰고 남기지 않아요.</p>
+          <details>
+            <summary>직접 적기</summary>
+            <form class="row" id="manual-form">
+              <label>이름 <input id="m-name" maxlength="16" placeholder="비우면 '거리m 관측소'" autocomplete="off"></label>
+              <label>거리(m) <input id="m-dist" type="number" min="0" max="100" step="0.5" required inputmode="decimal"></label>
+              <label>흔들림 <input id="m-peak" type="number" min="0" max="200" step="0.001" required inputmode="decimal"></label>
+              <button type="submit">더하기</button>
+            </form>
+          </details>
+          <canvas id="graph" aria-label="거리와 흔들림 그래프" role="img"></canvas>
+          <p class="trend" id="trend" aria-live="polite"></p>
+          <table class="stations">
+            <thead><tr><th>관측소</th><th>거리(m)</th><th>흔들림(m/s²)</th><th>지속(초)</th><th></th></tr></thead>
+            <tbody id="st-rows"></tbody>
+          </table>
+          <p class="note">기기마다 센서 감도와 잡음이 달라 값은 대략이에요. 같은 기종끼리 견주면 더 믿을 만해요.</p>
+          <div class="row end"><button id="st-clear" class="danger">관측 결과 모두 지우기</button></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 시작 화면 -->
+  <div class="overlay" id="start" role="dialog" aria-modal="true" aria-labelledby="start-title">
+    <div class="sheet">
+      <h2 id="start-title">책상 지진계</h2>
+      <p>휴대폰이나 태블릿을 <strong>책상 가운데에 눕혀</strong> 두세요. 기기 안의 움직임 센서가 바늘이 되어 책상의 떨림을 종이 드럼에 그려요.</p>
+      <div class="row center">
+        <button class="primary big" id="start-sensor">센서 켜기</button>
+        <button class="big" id="start-practice">센서 없이 연습하기</button>
+      </div>
+      <p class="note" id="start-note">센서 숫자만 이 기기 안에서 쓰고, 어디로도 보내지 않아요.</p>
+      <p class="note">재는 동안 화면이 꺼지지 않게 해 둘게요. 잴 때는 기기에서 손을 떼요 — 화면을 누르는 떨림은 지진에서 빼요.</p>
+    </div>
+  </div>
+
+  <!-- 고요 맞추기 -->
+  <div class="overlay" id="calib" role="dialog" aria-modal="true" aria-labelledby="calib-title" hidden>
+    <div class="sheet">
+      <h2 id="calib-title">고요 맞추기</h2>
+      <p>책상에서 손을 떼고 조용히 기다려 주세요. 바닥에 늘 있는 작은 떨림을 재서 빼 줄게요.</p>
+      <p class="countdown mono" id="calib-count" aria-live="assertive">3</p>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
