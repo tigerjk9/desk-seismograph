@@ -64,6 +64,11 @@ main { padding: 1rem; max-width: 1400px; margin: 0 auto; }
 .readout .u { color: var(--muted); font-size: .8rem; }
 .readout.wide .v { font-size: 1.15rem; font-weight: 600; }
 
+/* 넓은 화면: 방금 지진 패널을 드럼 옆 열에 */
+@media (min-width: 1000px) {
+  .drum-row.with-panel { display: grid; grid-template-columns: minmax(0, 1fr) 21rem; gap: 1rem; align-items: start; }
+  .drum-row.with-panel .quake-card { margin-top: 0; }
+}
 .drum-wrap { position: relative; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 30px #0007, inset 0 0 0 1px #0004; background: var(--paper); }
 #drum { display: block; width: 100%; height: clamp(260px, 52vh, 560px); touch-action: manipulation; }
 #drum.practice { touch-action: none; cursor: pointer; } /* 연습 모드에서는 끌기가 스크롤로 넘어가지 않게 */
@@ -196,6 +201,7 @@ summary { cursor: pointer; color: var(--muted); }
 body.big-mode .top, body.big-mode .toolbar > :not(#big-btn):not(.practice), body.big-mode .feel-help,
 body.big-mode #quake-panel, body.big-mode .note { display: none !important; }
 body.big-mode main { max-width: none; padding: .6rem 1rem; }
+body.big-mode .drum-row.with-panel { display: block; }
 body.big-mode .readout .v { font-size: 3rem; }
 body.big-mode .readout.wide .v { font-size: 2.4rem; }
 body.big-mode #drum { height: calc(100vh - 14rem); }
@@ -230,13 +236,9 @@ fieldset.align label { display: inline-flex; flex-direction: row; align-items: c
   .tabs { flex-wrap: nowrap; gap: .25rem; }
   .tabs button { flex: 1 1 0; padding: .35em .3em; font-size: .9rem; white-space: nowrap; }
   .tabs .long { display: none; }
-  #view-drum:not([hidden]) { display: flex; flex-direction: column; }
-  #view-drum > .readouts { order: 1; }
-  #view-drum > .drum-wrap { order: 2; }
-  #view-drum > .wake { order: 3; }
-  #view-drum > #quake-panel { order: 4; }
-  #view-drum > .toolbar { order: 5; }
-  #view-drum > .feel-help { order: 6; }
+  /* 휴대폰: '마지막 지진'은 도장·패널과 같은 내용이라 숨기고, 드럼을 줄여 '무엇을 했나요?'가 첫 화면에 들어오게 */
+  .readouts .readout.wide { display: none; }
+  #drum { height: clamp(220px, 34vh, 420px); }
   .drum-empty { font-size: 1rem; max-width: calc(100% - 5rem); }
   .role-pick { display: flex; }
   .net-grid[data-role="station"] .collect, .net-grid[data-role="teacher"] .station { display: none; }

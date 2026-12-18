@@ -143,6 +143,7 @@ function startPractice(msg) {
   if (state.source) state.source.stop();
   state.calibrating = null;
   $('calib').hidden = true;
+  if (!store.soundChosen()) applySound(true);
   const src = new PracticeSource(onSample);
   setMode('practice', src);
   src.start();
@@ -266,11 +267,18 @@ function onQuake(ev) {
   flash(fe);
   $('quake-no').textContent = card.name;
   $('quake-feel').textContent = `규모 느낌 ${fe.level}`;
-  $('quake-facts').textContent = `가장 큰 흔들림 ${f2(ev.peak)} m/s², ${ev.duration.toFixed(1)}초 동안 흔들렸어요.`;
+  $('quake-facts').textContent = `${ev.duration.toFixed(1)}초 동안, 가장 세게 ${f2(ev.peak)} m/s²로 흔들렸어요.`;
   $('quake-inherit').hidden = !card.what;
+  if (card.what) state.lastWhatAt = nowSec();
   syncChips(card.what);
   $('sr-live').textContent = `${card.name}, 규모 느낌 ${fe.level}, ${fe.label}`;
-  $('quake-panel').hidden = false;
+  showPanel(true);
+}
+
+function showPanel(on) {
+  $('quake-panel').hidden = !on;
+  $('drum-row').classList.toggle('with-panel', on);
+  requestAnimationFrame(resizeDrum);
 }
 
 /** 드럼 위에 '규모 느낌' 도장을 크게 잠깐 띄운다(교실 화면에서 가장 신나는 순간). */
@@ -299,7 +307,11 @@ for (const label of CHIPS) {
   const b = document.createElement('button');
   b.type = 'button'; b.className = 'chip'; b.textContent = label;
   b.setAttribute('aria-pressed', 'false');
-  b.addEventListener('click', () => setWhat(b.getAttribute('aria-pressed') === 'true' ? '' : label));
+  b.addEventListener('click', () => {
+    const pressed = b.getAttribute('aria-pressed') === 'true';
+    // 앞 지진에서 이어받아 눌려 있는 칩을 누르면 '맞아요'로 확정한다(지우지 않음)
+    setWhat(pressed && $('quake-inherit').hidden ? '' : label);
+  });
   chipBox.append(b);
 }
 function syncChips(what, fromInput = false) {
@@ -325,7 +337,7 @@ $('quake-drop').addEventListener('click', () => {
   store.saveCards(store.cards().filter((x) => x.id !== id));
   state.stamps = state.stamps.filter((x) => x.cardId !== id);
   state.current = null;
-  $('quake-panel').hidden = true;
+  showPanel(false);
   updateCount();
   toast('이 지진은 카드에서 뺐어요.');
 });
@@ -523,7 +535,7 @@ function renderCards() {
     del.addEventListener('click', () => {
       store.saveCards(store.cards().filter((x) => x.id !== c.id));
       state.stamps = state.stamps.filter((x) => x.cardId !== c.id);
-      if (state.current === c.id) { state.current = null; $('quake-panel').hidden = true; }
+      if (state.current === c.id) { state.current = null; showPanel(false); }
       renderCards(); updateCount();
     });
     el.append(rank, h, place, what, mini, facts, seal, del);
@@ -557,7 +569,7 @@ $('cards-clear').addEventListener('click', () => {
   if (!store.cards().length) return;
   if (!confirm('견주기 카드를 모두 지울까요? 되돌릴 수 없어요.')) return;
   store.saveCards([]);
-  state.stamps = []; state.current = null; state.lastWhat = ''; $('quake-panel').hidden = true;
+  state.stamps = []; state.current = null; state.lastWhat = ''; showPanel(false);
   renderCards(); updateCount();
 });
 

@@ -39,6 +39,7 @@
         </div>
       </div>
 
+      <div class="drum-row" id="drum-row">
       <div class="drum-wrap">
         <canvas id="drum" aria-label="종이 드럼 지진 기록. 가로는 시간, 세로는 책상의 떨림입니다." role="img"></canvas>
         <p class="drum-empty" id="drum-empty" hidden></p>
@@ -46,6 +47,22 @@
           <span class="flash-level" id="flash-level"></span>
           <span class="flash-label" id="flash-label"></span>
         </div>
+      </div>
+
+      <section class="quake-card" id="quake-panel" aria-labelledby="quake-title" hidden>
+        <h2 id="quake-title"><span id="quake-no"></span> <span class="stamp-mini" id="quake-feel"></span></h2>
+        <p class="facts" id="quake-facts"></p>
+        <p class="inherit" id="quake-inherit" hidden>앞 지진과 같은 방법으로 적었어요. 다르면 바꿔 주세요.</p>
+        <fieldset class="chips" id="quake-chips">
+          <legend>무엇을 했나요?</legend>
+        </fieldset>
+        <div class="row">
+          <label>직접 쓰기 <input id="quake-what" maxlength="30" placeholder="예: 필통 떨어뜨리기" autocomplete="off"></label>
+        </div>
+        <div class="row actions">
+          <button type="button" id="quake-drop">이 지진은 빼기</button>
+        </div>
+      </section>
       </div>
 
       <p class="sr-only" id="sr-live" aria-live="polite"></p>
@@ -87,20 +104,6 @@
         <p>진짜 지진의 규모가 아니라, 이 책상이 흔들린 정도를 0~7로 나눈 거예요. 진짜 지진에서 곳마다 다르게 느끼는 흔들림의 세기는 '진도'라고 해요.</p>
       </details>
 
-      <section class="quake-card" id="quake-panel" aria-labelledby="quake-title" hidden>
-        <h2 id="quake-title"><span id="quake-no"></span> <span class="stamp-mini" id="quake-feel"></span></h2>
-        <p class="facts" id="quake-facts"></p>
-        <p class="inherit" id="quake-inherit" hidden>앞 지진과 같은 방법으로 적었어요. 다르면 바꿔 주세요.</p>
-        <fieldset class="chips" id="quake-chips">
-          <legend>무엇을 했나요?</legend>
-        </fieldset>
-        <div class="row">
-          <label>직접 쓰기 <input id="quake-what" maxlength="30" placeholder="예: 필통 떨어뜨리기" autocomplete="off"></label>
-        </div>
-        <div class="row actions">
-          <button type="button" id="quake-drop">이 지진은 빼기</button>
-        </div>
-      </section>
     </section>
 
     <!-- 2. 지진 견주기 -->
