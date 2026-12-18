@@ -18,6 +18,7 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.5; }
+body { word-break: keep-all; overflow-wrap: break-word; } /* 한국어는 낱말 중간에서 줄을 바꾸지 않게 */
 body { min-height: 100vh; padding-bottom: env(safe-area-inset-bottom); }
 .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 [hidden] { display: none !important; }
@@ -106,7 +107,7 @@ main { padding: 1rem; max-width: 1400px; margin: 0 auto; }
 .quake-card button { color: #2b2118; background: #efe3c4; border-color: #c9b98f; }
 .quake-card button.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
 .quake-card .facts { margin: .2rem 0 .6rem; }
-.quake-card .inherit { margin: 0 0 .5rem; font-size: .9rem; color: #7a4b00; font-weight: 600; }
+.quake-card .inherit { margin: .4rem 0 .5rem; font-size: .9rem; color: #7a4b00; font-weight: 600; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: -1px; }
 .stamp-mini { display: inline-block; margin-left: .4rem; color: var(--ink); border: 2px solid var(--ink); border-radius: 6px; padding: 0 .4rem; font-size: .9rem; transform: rotate(-4deg); }
 

@@ -73,6 +73,8 @@ python3 -m http.server 8000
 ## 시험
 
 ```bash
-npm test               # 신호 처리, 겹쳐 보기, 저장
+npm test               # 신호 처리, 겹쳐 보기, 저장, 서비스 워커 판 지문
 python3 test/e2e.py    # Playwright로 처음부터 끝까지 눌러 보기, 스크린샷은 screenshots/
 ```
+
+앱 파일을 고치면 `sw.js`의 `VERSION`도 바꿔야 학생 기기가 새 판을 받습니다. `npm test`가 넣을 값을 알려 줍니다.
