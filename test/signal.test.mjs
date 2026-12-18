@@ -95,10 +95,10 @@ test('직선 맞추기와 추세 문장', () => {
   const fit = linearFit([{ x: 0, y: 2 }, { x: 2, y: 1.6 }, { x: 4, y: 1.2 }, { x: 6, y: 0.8 }]);
   assert.ok(Math.abs(fit.slope + 0.2) < 1e-12);
   assert.ok(Math.abs(fit.r + 1) < 1e-12);
-  assert.match(trendSentence(fit), /약해지는/);
+  assert.match(trendSentence(fit), /약해져요.*0\.20 m\/s²씩 작아졌어요/);
   assert.equal(linearFit([{ x: 1, y: 1 }]), null);
   assert.equal(linearFit([{ x: 1, y: 1 }, { x: 1, y: 2 }]), null);
   assert.match(trendSentence(null), /두 곳 이상/);
-  assert.match(trendSentence(linearFit([{ x: 0, y: 1 }, { x: 2, y: 0.5 }])), /두 곳만/);
+  assert.match(trendSentence(linearFit([{ x: 0, y: 1 }, { x: 2, y: 0.5 }])), /두 곳에서는 멀어질수록 약해졌어요/);
   assert.match(trendSentence(linearFit([{ x: 0, y: 1 }, { x: 2, y: 1.5 }, { x: 4, y: 2 }])), /커졌어요/);
 });

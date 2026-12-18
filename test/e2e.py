@@ -4,7 +4,7 @@
   python3 test/e2e.py [--shots screenshots]   # 폴더 안에서 실행. 정적 서버를 스스로 띄운다.
 
 살피는 것:
-  1. 연습 모드: 고요 맞추기 → 쿵 → 지진 기록·도장 → 카드 남기기 → 견주기(예측·순위) → 멈춤·되감기 → 기록 그림 저장
+  1. 연습 모드: 쿵 → 지진 기록·도장 → 카드 자동 저장·'무엇을 했나요?' → 견주기(예측·순위·같은 방법 묶음) → 멈춤·되감기 → 기록 그림 저장
   2. 관측망: 측정 시작 → 결과 QR → 그 QR 그림을 '사진으로 읽기'로 다시 읽어 표에 들어오는지 → 직접 적기 → 추세 문장
   3. 센서 모드: 가짜 DeviceMotion 표본(60Hz, 중력 포함)으로 센서 경로 → 두드림이 지진으로 잡히는지
   4. 센서 값이 안 들어오는 기기: 1.5초 뒤 연습 모드로 바뀌는지
@@ -70,27 +70,32 @@ try:
         shot(pg, "desktop-start.png")
         check("시작 화면이 보인다", pg.is_visible("#start"))
         pg.click("#start-practice")
-        check("고요 맞추기 화면", pg.is_visible("#calib"))
-        pg.wait_for_selector("#calib", state="hidden", timeout=6000)
+        pg.wait_for_timeout(300)
         noise = pg.evaluate("window.__dsm.state.noise")
-        check("고요 맞추기 끝 · 문턱 계산", noise["threshold"] > 0 and noise["mean"] >= 0, json.dumps(noise))
+        check("연습 모드는 고요 맞추기 없이 바로 시작(문턱은 정해 둠)", not pg.is_visible("#calib") and noise["threshold"] > 0, json.dumps(noise))
+        check("빈 드럼에 할 일 안내", pg.is_visible("#drum-empty") and "누르면" in pg.inner_text("#drum-empty"))
         check("연습 모드 표시", pg.inner_text("#mode-badge") == "연습 모드(흉내)")
         pg.wait_for_timeout(1500)
         check("조용할 때는 지진이 잡히지 않는다", pg.evaluate("window.__dsm.state.stamps.length") == 0)
 
         pg.click("#thump-btn")
-        pg.wait_for_selector("#quake-form", state="visible", timeout=4000)
+        pg.wait_for_selector("#quake-panel", state="visible", timeout=4000)
         st = pg.evaluate("window.__dsm.state.stamps")
         check("쿵 → 지진 1건 기록", len(st) == 1, f"peak={st[0]['peak']:.3f} level={st[0]['level']} dur={st[0]['duration']:.2f}")
+        check("지진 순간 큰 도장·빈 드럼 안내 사라짐", pg.is_visible("#flash") and "규모 느낌" in pg.inner_text("#flash-level") and not pg.is_visible("#drum-empty"))
         pg.wait_for_timeout(300)
         shot(pg, "desktop-drum-quake.png")
-        pg.fill("#quake-name", "사전 떨어뜨리기 지진")
-        pg.fill("#quake-what", "30cm에서 국어사전을 떨어뜨림")
-        pg.click("#quake-form button[type=submit]")
-        check("카드 저장 → 탭 숫자 1", pg.inner_text("#card-count") == "1")
-        check("도장에 이름이 붙는다", pg.evaluate("window.__dsm.state.stamps[0].name") == "사전 떨어뜨리기 지진")
+        pg.evaluate("window.scrollTo(0, 0)"); pg.wait_for_timeout(200)
+        chip_b = pg.evaluate("document.querySelector('#quake-chips .chip').getBoundingClientRect().bottom")
+        check("넓은 화면: '무엇을 했나요?' 칩이 첫 화면 안(드럼 옆)", chip_b <= 860, f"첫 칩 아래 끝 {chip_b:.0f} / 화면 860")
+        check("지진은 카드로 바로 남는다 → 탭 숫자 1", pg.inner_text("#card-count") == "1" and pg.inner_text("#quake-no") == "1번째 지진")
+        pg.fill("#quake-what", "사전 떨어뜨리기")
+        c0 = pg.evaluate("JSON.parse(localStorage.getItem('dsm.cards.v1'))[0]")
+        check("'무엇을 했나요?'가 카드와 도장에 붙는다", c0["what"] == "사전 떨어뜨리기" and pg.evaluate("window.__dsm.state.stamps[0].name") == "사전 떨어뜨리기",
+              json.dumps([c0["no"], c0["name"], c0["what"]], ensure_ascii=False))
 
-        # 드럼 위를 끌어 '의자 끌기' 흉내
+        # 드럼 위를 끌어 '의자 끌기' 흉내(글을 쓰느라 내려간 화면을 드럼으로 되돌린 뒤)
+        pg.evaluate("window.scrollTo(0, 0)")
         box = pg.locator("#drum").bounding_box()
         pg.mouse.move(box["x"] + 100, box["y"] + 100); pg.mouse.down()
         for i in range(30):
@@ -98,35 +103,37 @@ try:
             pg.wait_for_timeout(20)
         pg.mouse.up()
         pg.wait_for_function("window.__dsm.state.stamps.length >= 2", timeout=5000)
-        pg.wait_for_selector("#quake-form", state="visible")
-        pg.fill("#quake-name", "의자 끌기 지진")
-        pg.fill("#quake-what", "의자를 끌며 일어남")
-        pg.click("#quake-form button[type=submit]")
-        check("두 번째 카드", pg.inner_text("#card-count") == "2")
+        pg.wait_for_timeout(300)
+        check("다음 카드는 앞에 고른 방법을 이어받고 그렇다고 알린다", pg.input_value("#quake-what") == "사전 떨어뜨리기" and pg.is_visible("#quake-inherit"))
+        pg.click("#quake-chips .chip:text-is('의자 끌기')")
+        check("두 번째 카드 · 고른 칩 표시", pg.inner_text("#card-count") == "2"
+              and pg.get_attribute("#quake-chips .chip:text-is('의자 끌기')", "aria-pressed") == "true" and pg.input_value("#quake-what") == "")
 
         pg.keyboard.press("Space")  # 연습 모드 단축키(초점이 단추에 있으면 단추가 먼저 받음)
         pg.click("#tab-compare")
         pg.fill("#predict", "의자 끌기")
         cards = pg.locator(".card").count()
         verdict = pg.inner_text("#verdict")
-        check("견주기: 카드 2장·순위·예측 비교", cards == 2 and "예측: 의자 끌기" in verdict and pg.locator(".card.top").count() == 1, verdict)
+        check("견주기: 카드 2장·순위·예측 비교", cards == 2 and "예측: 의자 끌기" in verdict and pg.locator(".card.card--first").count() == 1, verdict)
         shot(pg, "desktop-compare.png")
 
         # 겹쳐 보기: 책상 위(큰 쿵) vs 내진 모형 위(작은 쿵)
         pg.click("#tab-drum")
-        for place, strength, name in [("책상 위", 2.2, "책상 위 사전"), ("내진 모형 위", 0.6, "스펀지 모형 사전")]:
+        for place, strength, name in [("책상 위", 2.2, "사전 떨어뜨리기"), ("책상 위", 0.4, "의자 끌기"), ("내진 모형 위", 0.6, "사전 떨어뜨리기")]:
+            pg.select_option("#quake-place", place)
+            pg.wait_for_timeout(1200)
             n0 = pg.evaluate("window.__dsm.state.stamps.length")
             pg.evaluate(f"window.__dsm.state.source.thump({strength})")
             pg.wait_for_function(f"window.__dsm.state.stamps.length > {n0}", timeout=6000)
-            pg.wait_for_selector("#quake-form", state="visible")
-            pg.fill("#quake-name", name); pg.select_option("#quake-place", place)
-            pg.click("#quake-form button[type=submit]")
+            pg.wait_for_selector("#quake-panel", state="visible")
+            pg.fill("#quake-what", name)
         pg.click("#tab-overlay")
         pg.wait_for_timeout(300)
         a_lbl = pg.eval_on_selector("#ov-a", "s => s.options[s.selectedIndex].text")
         b_lbl = pg.eval_on_selector("#ov-b", "s => s.options[s.selectedIndex].text")
         sent = pg.inner_text("#ov-sentence")
-        check("겹쳐 보기: 기본으로 A=책상 위, B=내진 모형 위", "책상 위" in a_lbl and "내진 모형 위" in b_lbl, f"{a_lbl} / {b_lbl}")
+        check("겹쳐 보기: 기본으로 같은 방법의 책상 위(A)와 내진 모형 위(B)", "책상 위" in a_lbl and "사전 떨어뜨리기" in a_lbl and "의자" not in a_lbl
+              and "내진 모형 위" in b_lbl and not pg.is_visible("#ov-warn"), f"{a_lbl} / {b_lbl}")
         check("겹쳐 보기: 견주는 문장·표 2줄", "내진 모형 위" in sent and ("작아요" in sent or "커요" in sent or "같아요" in sent)
               and pg.locator("#ov-rows tr").count() == 2, sent)
         dt = pg.evaluate("(() => { const c = JSON.parse(localStorage.getItem('dsm.cards.v1')).slice(-1)[0]; return [c.dt, c.trace.length, c.place]; })()")
@@ -186,15 +193,14 @@ try:
         check("기록 그림 PNG 내려받기", head.startswith(b"\x89PNG") and size > 20000, f"{dl.value.suggested_filename} {size}B")
         os.replace(path, os.path.join(a.shots, "record-export.png"))
 
-        # 카드를 쓰는 중에 새 지진이 와도 카드는 앞 지진 그대로
+        # '이 지진은 빼기' → 카드·도장 모두 빠진다
+        n_cards = pg.evaluate("JSON.parse(localStorage.getItem('dsm.cards.v1')).length")
+        n0 = pg.evaluate("window.__dsm.state.stamps.length")
         pg.click("#thump-btn")
-        pg.wait_for_selector("#quake-form", state="visible", timeout=4000)
-        first = pg.evaluate("window.__dsm.state.pending.stamp.peakAt")
-        pg.fill("#quake-name", "쓰는 중")
-        pg.click("#thump-btn"); pg.wait_for_timeout(2600)
-        check("카드 쓰는 중 새 지진 → 카드·글 그대로", pg.evaluate("window.__dsm.state.pending.stamp.peakAt") == first and pg.input_value("#quake-name") == "쓰는 중",
-              pg.inner_text("#toast"))
-        pg.click("#quake-skip")
+        pg.wait_for_function(f"window.__dsm.state.stamps.length > {n0}", timeout=6000)
+        pg.click("#quake-drop")
+        check("이 지진은 빼기 → 카드·도장 그대로 수", pg.evaluate("JSON.parse(localStorage.getItem('dsm.cards.v1')).length") == n_cards
+              and pg.evaluate("window.__dsm.state.stamps.length") == n0 and not pg.is_visible("#quake-panel"))
 
         # 관측망
         pg.click("#tab-network")
@@ -215,7 +221,7 @@ try:
         pg.wait_for_function("document.querySelectorAll('#st-rows tr').length >= 1", timeout=8000)
         row = pg.inner_text("#st-rows tr")
         check("QR 사진으로 읽어 표에 들어온다(한글 이름 왕복)", "복도 2번" in row and "4" in row, row.replace("\t", " | "))
-        pg.click("summary")
+        pg.click("#view-network summary")
         for name, dist, peak in [("교실 앞", "0", "1.6"), ("계단 옆", "8", "0.15")]:
             pg.fill("#m-name", name); pg.fill("#m-dist", dist); pg.fill("#m-peak", peak)
             pg.click("#manual-form button[type=submit]")
@@ -236,6 +242,7 @@ try:
         pg.wait_for_selector("#calib", state="hidden", timeout=6000)
         pg.wait_for_timeout(1800)
         mode = pg.evaluate("window.__dsm.state.mode")
+        check("센서 모드는 소리 기본 꺼짐(우웅 소리가 기기를 떨게 하지 않게)", pg.get_attribute("#sound-btn", "aria-pressed") == "false")
         check("센서 모드 유지(표본이 들어옴)", mode == "sensor" and pg.inner_text("#mode-badge") == "센서로 기록 중", mode)
         check("중력은 걸러져 고요할 때 지진 없음", pg.evaluate("window.__dsm.state.stamps.length") == 0,
               f"noise={pg.evaluate('window.__dsm.state.noise')}")
@@ -316,11 +323,10 @@ try:
         pg = ctx.new_page(); watch(pg, "nostore")
         pg.goto(URL + "?nosw&practice=1", wait_until="networkidle")
         pg.wait_for_selector("#calib", state="hidden", timeout=6000)
-        pg.click("#thump-btn"); pg.wait_for_selector("#quake-form", state="visible", timeout=4000)
-        pg.click("#quake-form button[type=submit]")
+        pg.click("#thump-btn"); pg.wait_for_selector("#quake-panel", state="visible", timeout=4000)
         t1 = pg.inner_text("#toast")
         pg.click("#tab-compare")
-        check("저장이 막혀도 카드가 보이고 사실대로 알림", pg.locator(".card").count() == 1 and "저장되지 않" in t1, t1)
+        check("저장이 막혀도 카드가 보이고 사실대로 알림", pg.locator(".card").count() == 1 and "사라져요" in t1, t1)
         ctx.close()
 
         # ---------- 5. 모바일 390px ----------
@@ -331,21 +337,27 @@ try:
         pg.tap("#start-practice")
         pg.wait_for_selector("#calib", state="hidden", timeout=6000)
         pg.tap("#drum")
-        pg.wait_for_selector("#quake-form", state="visible", timeout=4000)
+        pg.wait_for_selector("#quake-panel", state="visible", timeout=4000)
         pg.wait_for_timeout(300)
         shot(pg, "mobile-drum-quake.png")
+        pg.evaluate("window.scrollTo(0, 0)"); pg.wait_for_timeout(200)
+        top = pg.evaluate("document.getElementById('quake-panel').getBoundingClientRect().top")
+        drum_bottom = pg.evaluate("document.querySelector('.drum-wrap').getBoundingClientRect().bottom")
+        chip_b = pg.evaluate("document.querySelector('#quake-chips .chip').getBoundingClientRect().bottom")
+        check("휴대폰: 패널이 드럼 바로 아래, 첫 칩이 첫 화면 안", 0 <= top - drum_bottom < 40 and chip_b <= 844, f"드럼 {drum_bottom:.0f}, 패널 {top:.0f}, 첫 칩 {chip_b:.0f}")
         bg = pg.eval_on_selector("#quake-place", "e => getComputedStyle(e).backgroundColor + '|' + getComputedStyle(e).color")
-        check("장소 선택 상자는 밝은 바탕에 진한 글자", bg == "rgb(255, 250, 240)|rgb(43, 33, 24)", bg)
+        check("기기 자리 선택 상자는 진한 바탕에 밝은 글자", bg == "rgb(10, 44, 47)|rgb(244, 239, 226)", bg)
+        hdr = pg.evaluate("getComputedStyle(document.querySelector('header.top')).position + '|' + document.querySelector('.tabs').getBoundingClientRect().height")
+        check("휴대폰: 머리는 따라오지 않고 탭은 한 줄", hdr.split("|")[0] == "static" and float(hdr.split("|")[1]) < 60, hdr)
         overflow = {}
-        pg.tap("#quake-form button[type=submit]")
+        pg.tap("#quake-chips .chip:text-is('책 떨어뜨리기')")
+        pg.select_option("#quake-place", "내진 모형 위")
+        pg.wait_for_timeout(1200)
         n0 = pg.evaluate("window.__dsm.state.stamps.length")
         pg.evaluate("window.__dsm.state.source.thump(0.6)")
         pg.wait_for_function(f"window.__dsm.state.stamps.length > {n0}", timeout=6000)
-        pg.wait_for_selector("#quake-form", state="visible")
-        pg.fill("#quake-name", "스펀지 모형 위에 사전 떨어뜨리기 두 번째")
-        pg.select_option("#quake-place", "내진 모형 위")
-        pg.tap("#quake-form button[type=submit]")
-        pg.wait_for_timeout(2600)  # 알림이 사라진 뒤 찍기
+        pg.fill("#quake-what", "스펀지 모형 위에 사전 떨어뜨리기 두 번째")
+        pg.wait_for_timeout(2700)  # 큰 도장이 사라진 뒤 찍기
         for tab in ("drum", "compare", "overlay", "network"):
             pg.tap(f"#tab-{tab}")
             pg.wait_for_timeout(300)

@@ -33,6 +33,7 @@ export function clock(ms) { const d = new Date(ms); return `${two(d.getHours())}
  */
 export function drawDrum(ctx, o) {
   const { w, h, dpr, ts, vs, viewEnd, windowSec, gain, wallOffset } = o;
+  const F = dpr * (o.fontScale || 1); // 글자 크기 배율(넓은 화면·크게 보기)
   const px = penX(w, dpr);
   const pps = px / windowSec; // 초당 픽셀
   const mid = h / 2;
@@ -57,7 +58,7 @@ export function drawDrum(ctx, o) {
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
   }
   // 세로 눈금: 1초마다, 5초마다 굵게 + 시각
-  ctx.font = `${12 * dpr}px ${MONO}`;
+  ctx.font = `${12 * F}px ${MONO}`;
   ctx.textBaseline = 'bottom';
   ctx.textAlign = 'center';
   for (let s = Math.ceil(tStart); s <= viewEnd; s++) {
@@ -66,14 +67,14 @@ export function drawDrum(ctx, o) {
     const major = Math.round(s + wallOffset) % 5 === 0;
     ctx.strokeStyle = major ? COLORS.gridMajor : COLORS.grid;
     ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
-    if (major) { ctx.fillStyle = COLORS.label; ctx.fillText(clock(wall), x, h - 6 * dpr); }
+    if (major) { ctx.fillStyle = COLORS.label; ctx.fillText(clock(wall), x, h - 6 * F); }
   }
 
   // 감도 표시
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   ctx.fillStyle = COLORS.label;
-  ctx.font = `${12 * dpr}px ${MONO}`;
+  ctx.font = `${12 * F}px ${MONO}`;
   const unitTxt = units >= 1 ? units.toFixed(1) : units.toFixed(2);
   ctx.fillText(`위아래 끝 = ±${unitTxt} m/s²${gain === 'auto' ? ' (자동)' : ''}`, 10 * dpr, 8 * dpr + h * 0.06);
 
@@ -106,7 +107,7 @@ export function drawDrum(ctx, o) {
   ctx.stroke();
 
   // 지진 도장
-  if (o.stamps) for (const st of o.stamps) drawStamp(ctx, st, { px, pps, viewEnd, tStart, dpr, h });
+  if (o.stamps) for (const st of o.stamps) drawStamp(ctx, st, { px, pps, viewEnd, tStart, dpr: F, h });
 
   // 드럼의 둥근 그늘(위·아래)
   const g1 = ctx.createLinearGradient(0, 0, 0, h * 0.16);
@@ -132,7 +133,7 @@ export function drawDrum(ctx, o) {
     ctx.beginPath(); ctx.arc(px, tipY, 4.5 * dpr, 0, Math.PI * 2); ctx.fill();
   }
   if (o.rewinding) {
-    ctx.font = `bold ${14 * dpr}px ${SANS}`;
+    ctx.font = `bold ${14 * F}px ${SANS}`;
     ctx.textAlign = 'right'; ctx.textBaseline = 'top';
     ctx.fillStyle = COLORS.ink;
     ctx.fillText('기록 멈춤', w - 10 * dpr, 10 * dpr);

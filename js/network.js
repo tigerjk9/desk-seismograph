@@ -182,11 +182,17 @@ export function drawGraph(canvas, stations, fit) {
     ctx.fillText(s.name, X(s.distance) + (nearRight ? -9 : 9) * dpr, Y(s.peak) - 4 * dpr);
   }
   if (!stations.length) {
-    ctx.fillStyle = '#6b5a43';
+    // 눈금 글자와 겹치지 않게 종이색 띠를 깔고 그 위에 쓴다
+    const msg = '관측소 QR을 읽으면 여기에 점이 찍혀요';
     ctx.font = `${15 * dpr}px ${SANS}`;
+    const cx = (L + w - R) / 2, cy = (T + h - B) / 2;
+    const tw = Math.min(ctx.measureText(msg).width + 24 * dpr, w - L - R);
+    ctx.fillStyle = '#f3ead3';
+    ctx.fillRect(cx - tw / 2, cy - 16 * dpr, tw, 32 * dpr);
+    ctx.fillStyle = '#6b5a43';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('관측소 QR을 읽으면 여기에 점이 찍혀요', w / 2, h / 2);
+    ctx.fillText(msg, cx, cy, w - L - R - 8 * dpr);
   }
 }
 
