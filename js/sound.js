@@ -45,6 +45,14 @@ export class Sound {
     if (!on && this.rumble) this.rumble.gain.setTargetAtTime(0, this.ctx.currentTime, 0.03);
   }
 
+  /** 앱이 가려지면 소리를 통째로 멈추고, 돌아오면 잇는다. */
+  sleep(on) {
+    if (!this.ctx) return;
+    this.rumble.gain.cancelScheduledValues(this.ctx.currentTime);
+    this.rumble.gain.value = 0;
+    (on ? this.ctx.suspend() : this.ctx.resume()).catch(() => {});
+  }
+
   /** 지금 흔들림(바닥 잡음을 뺀 값, m/s²)에 맞춰 우웅 소리 크기를 바꾼다. */
   level(ex) {
     if (!this.ctx || !this.on) return;

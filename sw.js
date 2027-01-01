@@ -5,14 +5,16 @@
 //   main.js가 'skip'을 보내 바로 넘어가고, 쓰던 중이면 다음에 열 때 넘어간다(쓰는 동안 옛 판을 그대로 둔다).
 // VERSION은 담는 파일들의 지문이다. 파일을 고치면 test/sw.test.mjs가 새 값을 알려 준다.
 // 모든 경로는 상대 경로(GitHub Pages 하위 경로에서도 동작).
-const VERSION = 'dsm-3974703ae3';
+const VERSION = 'dsm-03e4916c6b';
 const SHELL = [
   './index.html',
   './style.css',
+  './fonts/SUITE-Variable.woff2',
   './manifest.webmanifest',
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
+  './icons/profile-caricature.jpg',
   './js/main.js',
   './js/app.js',
   './js/signal.js',

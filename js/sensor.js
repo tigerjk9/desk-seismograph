@@ -1,6 +1,6 @@
 // 떨림 공급원 두 가지: 진짜 움직임 센서(DeviceMotion)와 센서 없는 기기용 연습 흉내(누르기·끌기·마이크).
-// 둘 다 onSample({ t, v, mag }) 로 같은 꼴의 표본을 낸다. t는 performance.now() 기준 초.
-import { MotionFilter } from './signal.js';
+// 둘 다 onSample({ t, v, mag, held }) 로 같은 꼴의 표본을 낸다. t는 performance.now() 기준 초, held는 기기를 든 동안 true.
+import { MotionFilter, LiftWatch } from './signal.js';
 
 const nowSec = () => performance.now() / 1000;
 
@@ -8,6 +8,10 @@ export class DeviceSource {
   constructor(onSample) {
     this.onSample = onSample;
     this.filter = new MotionFilter(1.2);
+    this.lift = new LiftWatch();
+    this.held = false;
+    this.kind = null; // 'bare' 중력을 뺀 값, 'whole' 중력을 포함한 값
+    this.fine = Infinity; // 값이 바뀐 가장 작은 크기
     this.count = 0;
     this.handler = (e) => this.handle(e);
   }
@@ -26,15 +30,29 @@ export class DeviceSource {
   start() { window.addEventListener('devicemotion', this.handler); }
   stop() { window.removeEventListener('devicemotion', this.handler); }
 
+  /** 센서가 값을 내는 한 칸의 크기(잘게 내면 0). 안드로이드 크롬은 0.1 m/s² 로 반올림해 준다. */
+  get step() { return this.fine >= 0.05 && this.fine < 1 ? this.fine : 0; }
+
   handle(e) {
-    // 중력을 뺀 값이 있으면 그것을, 없으면 중력 포함 값을 쓴다(어느 쪽이든 고역 통과로 천천한 변화는 걷어 낸다).
-    const pick = (a) => (a && Number.isFinite(a.x) && Number.isFinite(a.y) && Number.isFinite(a.z) ? a : null);
-    const a = pick(e.acceleration) || pick(e.accelerationIncludingGravity);
-    if (!a) return;
     const t = nowSec();
-    const { v, mag } = this.filter.step(a.x, a.y, a.z, t);
+    const pick = (a) => (a && [a.x, a.y, a.z].every(Number.isFinite) ? [a.x, a.y, a.z] : null);
+    const got = { bare: pick(e.acceleration), whole: pick(e.accelerationIncludingGravity) };
+    // 중력을 뺀 값이 있으면 그것을, 없으면 중력 포함 값을 쓴다(어느 쪽이든 고역 통과로 천천한 변화는 걷어 낸다).
+    // 한 번 정하면 지킨다: 표본마다 바꿔 쓰면 중력만큼 튄다. 그쪽이 1초 넘게 안 오면 거르개를 새로 하고 바꾼다.
+    if (!this.kind || (!got[this.kind] && t - this.kindAt > 1)) {
+      this.kind = got.bare ? 'bare' : got.whole ? 'whole' : null;
+      this.filter = new MotionFilter(1.2);
+      this.last = null;
+      this.fine = Infinity;
+    }
+    const a = got[this.kind];
+    if (!a) return;
+    this.kindAt = t;
+    if (this.last) a.forEach((x, i) => { const d = Math.abs(x - this.last[i]); if (d > 1e-6 && d < this.fine) this.fine = d; });
+    this.last = a;
+    if (got.whole) this.held = this.lift.step(got.whole, t);
     this.count++;
-    this.onSample({ t, v, mag });
+    this.onSample({ t, ...this.filter.step(...a, t), held: this.held });
   }
 }
 
@@ -59,7 +77,7 @@ export class PracticeSource {
       t0: nowSec(),
       A: (0.5 + Math.random() * 0.9) * strength,
       f: 7 + Math.random() * 6,
-      tau: 0.22 + Math.random() * 0.25,
+      tau: 0.14 + Math.random() * 0.1,
       ph: Math.random() * Math.PI * 2,
     });
     if (this.impulses.length > 30) this.impulses.shift();
@@ -68,28 +86,36 @@ export class PracticeSource {
   /** 드럼 위를 끌면 끈 속도만큼 계속 흔들린다(의자 끌기 흉내). */
   shake(amount) { this.drag = Math.min(3, this.drag + amount); }
 
+  /** 켜졌으면 true, 못 켰으면 false, 켜는 사이 그만두었으면 null. 바뀔 때마다 onMic 을 부른다. */
   async startMic() {
-    if (this.mic) return true;
+    const mine = (this.opening = {});
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false } });
+      if (this.opening !== mine) { stream.getTracks().forEach((tr) => tr.stop()); return null; }
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
       const src = ctx.createMediaStreamSource(stream);
       const an = ctx.createAnalyser();
       an.fftSize = 1024;
       src.connect(an);
       this.mic = { stream, ctx, an, buf: new Float32Array(an.fftSize) };
+      stream.getTracks().forEach((tr) => tr.addEventListener('ended', () => this.stopMic()));
       return true;
     } catch {
-      return false;
+      return this.opening === mine ? false : null;
+    } finally {
+      if (this.opening === mine) this.opening = null;
+      this.onMic?.();
     }
   }
 
   stopMic() {
+    this.opening = null;
     if (!this.mic) return;
     this.mic.stream.getTracks().forEach((tr) => tr.stop());
     this.mic.ctx.close().catch(() => {});
     this.mic = null;
     this.micLevel = 0;
+    this.onMic?.();
   }
 
   tick() {

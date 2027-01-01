@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HighPass, MotionFilter, calibrate, excess, feel, QuakeDetector, linearFit, trendSentence } from '../js/signal.js';
+import { HighPass, MotionFilter, calibrate, excess, feel, QuakeDetector, LiftWatch, byDistance, trendSentence } from '../js/signal.js';
 
 test('고역 통과: 일정한 중력(9.8)은 0으로 수렴한다', () => {
   const hp = new HighPass(1.2);
@@ -27,7 +27,7 @@ test('세 축 필터: 눕힌 기기의 세로 떨림이 v로 나온다', () => {
     const t = i / 60;
     last = f.step(0.1, -0.2, 9.8 + 0.5 * Math.sin(2 * Math.PI * 8 * t), t);
   }
-  assert.ok(Math.abs(last.v) <= last.mag + 1e-9);
+  assert.ok(Math.abs(Math.abs(last.v) - last.mag) < 1e-9);
 });
 
 test('고요 맞추기: 문턱은 바닥 잡음보다 최소 0.03 위', () => {
@@ -53,7 +53,7 @@ test('바닥 잡음 빼기는 0 아래로 내려가지 않는다', () => {
   assert.ok(Math.abs(excess(0.5, { mean: 0.02 }) - 0.48) < 1e-12);
 });
 
-test('규모 느낌 단계', () => {
+test('흔들림 단계', () => {
   assert.equal(feel(0).level, 0);
   assert.equal(feel(0.049).level, 0);
   assert.equal(feel(0.05).level, 1);
@@ -91,14 +91,96 @@ test('사건 찾기: 짧게 문턱 아래로 내려가도 한 사건으로 묶�
   assert.equal(out.length, 1);
 });
 
-test('직선 맞추기와 추세 문장', () => {
-  const fit = linearFit([{ x: 0, y: 2 }, { x: 2, y: 1.6 }, { x: 4, y: 1.2 }, { x: 6, y: 0.8 }]);
-  assert.ok(Math.abs(fit.slope + 0.2) < 1e-12);
-  assert.ok(Math.abs(fit.r + 1) < 1e-12);
-  assert.match(trendSentence(fit), /약해져요.*0\.20 m\/s²씩 작아졌어요/);
-  assert.equal(linearFit([{ x: 1, y: 1 }]), null);
-  assert.equal(linearFit([{ x: 1, y: 1 }, { x: 1, y: 2 }]), null);
-  assert.match(trendSentence(null), /두 곳 이상/);
-  assert.match(trendSentence(linearFit([{ x: 0, y: 1 }, { x: 2, y: 0.5 }])), /두 곳에서는 멀어질수록 약해졌어요/);
-  assert.match(trendSentence(linearFit([{ x: 0, y: 1 }, { x: 2, y: 1.5 }, { x: 4, y: 2 }])), /커졌어요/);
+// ---------- 센서 흉내: 놓침과 가짜를 함께 센다 ----------
+// 잡음(축마다 noise m/s²), 쿵(hits), 내내 흔들기(shake), 들쭉날쭉한 간격(jitter), 값을 내는 칸(q)
+function play({ hz = 60, sec = 60, noise = () => 0.01, hits = [], shake = () => 0, jitter = 0, q = 0, skip = () => false, drop = () => false, seed = 7 }) {
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const gauss = () => Math.sqrt(-2 * Math.log(rnd())) * Math.cos(2 * Math.PI * rnd());
+  const f = new MotionFilter(), d = new QuakeDetector(), events = [], cal = [];
+  d.step = q;
+  let ready = false;
+  for (let t = 0; t < sec;) {
+    t += (1 + (rnd() * 2 - 1) * jitter) / hz;
+    if (drop(t)) continue;
+    const a = [shake(t), 0, 9.84];
+    for (const h of hits) {
+      const s = t - h.at;
+      if (s >= 0 && s < 4) a.forEach((_, i) => { a[i] += h.ax[i] * h.A * Math.exp(-s / h.tau) * Math.sin(2 * Math.PI * h.f * s + 1); });
+    }
+    const { mag } = f.step(...a.map((x) => { const y = x + noise(t) * gauss(); return q ? Math.round(y / q) * q : y; }), t);
+    if (t < 3) cal.push(mag);
+    else if (!ready) { ready = true; d.setNoise(calibrate(cal)); } else for (let e = d.push(t, mag, skip(t)); e; e = d.take()) events.push(e);
+  }
+  d.flush();
+  for (let e = d.take(); e; e = d.take()) events.push(e);
+  return { events, d };
+}
+const AX = [[1, 0, 0], [0, 0.6, 0.8], [0, 0, 1], [0.7, 0.7, 0.14]];
+// 20Hz 기기는 꼭 10Hz인 떨림을 볼 수 없을 때가 있어(늘 0을 지날 때 잰다) 그 빠르기는 뺀다
+const taps = (A, n, from = 6) => Array.from({ length: n }, (_, i) => ({ at: from + i * 3.37, A, f: [7.3, 8.7, 11.6, 9.2, 12.9, 6.4][i % 6], tau: 0.1 + (i % 4) * 0.06, ax: AX[i % 4] }));
+const score = (events, hits) => {
+  const real = hits.filter((h) => events.some((e) => e.start < h.at + 0.6 && e.end > h.at - 0.1)).length;
+  return { miss: hits.length - real, fake: events.length - real };
+};
+const RATES = [[20, 0], [30, 0], [60, 0], [100, 0], [60, 0.9]];
+test('표: 고요한 10분에 가짜 지진 0 (잡음 0.005~0.05, 20~100Hz, 들쭉날쭉, 0.1 반올림)', () => {
+  for (const n of [0.005, 0.01, 0.02, 0.03, 0.05]) for (const [hz, jitter] of RATES) assert.equal(play({ hz, jitter, noise: () => n, sec: 603 }).events.length, 0, `잡음 ${n} ${hz}Hz`);
+  for (const n of [0.005, 0.01, 0.02]) assert.equal(play({ q: 0.1, noise: () => n, sec: 303 }).events.length, 0, `반올림 ${n}`);
+});
+test('표: 쿵은 놓치지도 더 세지도 않는다 (0.3~20 m/s², 가로·세로·비스듬히)', () => {
+  for (const [n, As] of [[0.005, [0.3, 2, 20]], [0.01, [0.3, 1, 5, 20]], [0.02, [1, 5]], [0.05, [2, 20]]]) {
+    for (const A of As) for (const [hz, jitter] of RATES) {
+      const hits = taps(A, 16);
+      assert.deepEqual(score(play({ hz, jitter, noise: () => n, hits, sec: 64 }).events, hits), { miss: 0, fake: 0 }, `잡음 ${n} 세기 ${A} ${hz}Hz`);
+    }
+  }
+});
+test('맞춘 뒤 교실이 시끄러워지거나 조용해져도 따라간다', () => {
+  for (const n of [0.015, 0.02, 0.03, 0.05]) for (const hz of [20, 60, 100]) {
+    const hits = taps(2, 8, 35);
+    const { miss, fake } = score(play({ hz, noise: (t) => (t < 10 ? 0.01 : n), hits, sec: 64 }).events, hits);
+    assert.ok(miss === 0 && fake <= 1, `잡음 ${n} ${hz}Hz 놓침 ${miss} 가짜 ${fake}`);
+  }
+  const hits = taps(0.2, 8, 25);
+  assert.deepEqual(score(play({ noise: (t) => (t < 10 ? 0.05 : 0.005), hits, sec: 55 }).events, hits), { miss: 0, fake: 0 });
+});
+test('의자 끌기와 긴 지진은 한 장으로 남는다(바닥으로 삼키지 않는다)', () => {
+  for (const [len, A] of [[10, 0.15], [10, 1], [45, 1]]) {
+    const { events } = play({ sec: len + 12, shake: (t) => (t > 6 && t < 6 + len ? A * (1 + 0.4 * Math.sin(2.3 * t)) * Math.sin(2 * Math.PI * 9 * t) : 0) });
+    assert.ok(events.length === 1 && Math.abs(events[0].duration - len) < 0.6, `${len}초 → ${events.map((e) => e.duration.toFixed(1))}`);
+  }
+});
+test('표본이 끊기면 그 앞에서 닫고, 끊긴 시간을 길이에 넣지 않는다', () => {
+  const { events } = play({ sec: 400, shake: (t) => (t > 6 && t < 300.5 ? Math.sin(2 * Math.PI * 9 * t) : 0), drop: (t) => t > 8 && t < 300 });
+  assert.deepEqual(events.map((e) => Math.round(e.duration * 2) / 2), [2, 0.5]);
+});
+test('지진 도중 손이 닿아도 둘로 나뉘지 않고, 손이 닿은 떨림만으로는 시작하지 않는다', () => {
+  const shake = (t) => (t > 6 && t < 11 ? 2 * Math.sin(2 * Math.PI * 9 * t) : 0);
+  assert.deepEqual(play({ sec: 20, shake, skip: (t) => t > 7.2 && t < 8.4 }).events.map((e) => Math.round(e.duration)), [5]);
+  assert.equal(play({ sec: 20, hits: taps(3, 1, 7), skip: (t) => t > 6.8 && t < 8.1 }).events.length, 0);
+});
+test('한 표본만 튄 것은 지진이 아니다', () => {
+  const d = new QuakeDetector({ threshold: 0.1 });
+  for (let i = 0; i < 300; i++) assert.equal(d.push(i / 60, i === 200 ? 5 : 0.01) ?? d.active, null);
+});
+test('기기를 든 것과 센 쿵을 가린다', () => {
+  const held = (g) => { const w = new LiftWatch(); let n = 0; for (let t = 0; t < 12; t += 1 / 60) if (w.step(g(t), t)) n += 1; return n / 60; };
+  const tilt = (t) => { const a = Math.min(1, Math.max(0, t - 5)); return [9.81 * Math.sin(a), 0, 9.81 * Math.cos(a)]; };
+  assert.ok(held(tilt) > 1, '기울이며 들기');
+  assert.ok(held((t) => [0, 0, 9.81 + (t > 5 && t < 8 ? 3 * Math.sin(2 * Math.PI * 1.5 * t) : 0)]) > 2, '평평하게 들고 걷기');
+  for (const f of [6, 10, 14]) assert.equal(held((t) => [0, 0, 9.81 + (t > 5 ? 20 * Math.exp((5 - t) / 0.2) * Math.sin(2 * Math.PI * f * (t - 5) + 1) : 0)]), 0, `쿵 ${f}Hz`);
+});
+
+test('추세: 이웃끼리 견준 사실만 말한다', () => {
+  const say = (...ys) => trendSentence(ys.map(([distance, peak]) => ({ distance, peak })));
+  assert.match(say([0, 3], [2, 0.8], [4, 0.3], [6, 0.15], [8, 0.1]), /약해졌어요.*4번 모두/);
+  assert.match(say([0, 5], [2, 0.1], [4, 0.12], [6, 0.15], [8, 0.2]), /말하기 어려워요.*4번 가운데 1번은 먼 쪽이 작았고, 2번은 먼 쪽이 컸고, 1번은 거의 같았어요/);
+  assert.match(say([1, 0.5], [3, 0.5], [5, 0.498]), /거의 같아요/);
+  assert.match(say([0, 0], [2, 0], [4, 0]), /거의 흔들리지 않았어요/);
+  assert.match(say([0, 1], [2, 1.5], [4, 2]), /커졌어요/);
+  assert.match(say([0, 1], [2, 0.5]), /두 곳에서는 멀어질수록 약해졌어요/);
+  assert.match(say([0, 0.5], [4, 0.5]), /두 곳의 흔들림이 거의 같아요/);
+  assert.match(say([2, 1], [2, 0.9], [6, 0.2]), /두 곳에서는/); // 세 대여도 거리는 둘
+  assert.match(say([0, 1], [0, 2]), /서로 다른 거리/);
+  assert.deepEqual(byDistance([{ distance: 2, peak: 1 }, { distance: 0, peak: 3 }, { distance: 2, peak: 2 }]), [{ x: 0, y: 3 }, { x: 2, y: 1.5 }]);
 });

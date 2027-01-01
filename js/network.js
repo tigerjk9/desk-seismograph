@@ -1,6 +1,8 @@
 // 관측망: 관측소 결과를 QR로 띄우고, 교사 화면에서 웹캠·사진으로 QR을 읽어 거리-흔들림 그래프를 그린다.
 // 서버 없음. 웹캠 영상은 QR을 읽을 때만 켜고, 화면을 저장하지 않는다.
 import qrcode from '../vendor/qrcode.mjs';
+import { byDistance } from './signal.js';
+import { SANS } from './drum.js';
 
 export function renderQR(canvas, text) {
   const qr = qrcode(0, 'M');
@@ -115,13 +117,12 @@ export class Scanner {
   }
 }
 
-/** 거리(가로)-흔들림(세로) 점 그래프와 추세선. */
-export function drawGraph(canvas, stations, fit) {
+/** 거리(가로)-흔들림(세로) 점 그래프. 선은 이웃한 거리의 점(같은 거리는 평균)을 잇기만 한다. */
+export function drawGraph(canvas, stations) {
   const dpr = window.devicePixelRatio || 1;
   const w = (canvas.width = Math.round(canvas.clientWidth * dpr));
   const h = (canvas.height = Math.round(canvas.clientHeight * dpr));
   const ctx = canvas.getContext('2d');
-  const SANS = '"Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif';
   ctx.fillStyle = '#f3ead3';
   ctx.fillRect(0, 0, w, h);
   const L = 64 * dpr, R = 24 * dpr, T = 22 * dpr, B = 48 * dpr;
@@ -158,18 +159,11 @@ export function drawGraph(canvas, stations, fit) {
   ctx.fillText('가장 큰 흔들림 (m/s²)', 0, 0);
   ctx.restore();
 
-  if (fit) {
-    ctx.strokeStyle = 'rgba(179,32,42,0.65)';
-    ctx.setLineDash([8 * dpr, 6 * dpr]);
-    ctx.lineWidth = 2 * dpr;
-    const xs = stations.map((s) => s.distance);
-    const x0 = Math.min(...xs), x1 = Math.max(...xs);
-    ctx.beginPath();
-    ctx.moveTo(X(x0), Y(clamp(fit.intercept + fit.slope * x0, 0, maxY)));
-    ctx.lineTo(X(x1), Y(clamp(fit.intercept + fit.slope * x1, 0, maxY)));
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
+  ctx.strokeStyle = 'rgba(179,32,42,0.55)';
+  ctx.lineWidth = 2 * dpr;
+  ctx.beginPath();
+  byDistance(stations).forEach((p) => ctx.lineTo(X(p.x), Y(p.y)));
+  ctx.stroke();
 
   for (const s of stations) {
     ctx.fillStyle = '#b3202a';
@@ -202,4 +196,3 @@ function niceStep(raw) {
   return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
 }
 function fmt(x) { return Math.abs(x) < 1 ? x.toFixed(2).replace(/0$/, '') : String(Math.round(x * 10) / 10); }
-function clamp(x, a, b) { return Math.max(a, Math.min(b, x)); }

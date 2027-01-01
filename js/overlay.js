@@ -3,25 +3,37 @@
 
 export const TRACE_DT = 0.02; // 50칸/초
 export const PRE_ROLL = 0.3;  // 지진 시작 0.3초 전부터 담는다
-const MAX_SEC = 30;
+const MAX_BINS = 1500;        // 0.02초 칸으로 30초. 더 긴 지진은 칸을 넓혀 끝까지 담는다
 
-/** 기록 배열(ts, vs)에서 [a, b) 구간을 dt 칸으로 묶는다. */
-export function sampleTrace(ts, vs, a, b, dt = TRACE_DT) {
-  const end = Math.min(b, a + MAX_SEC);
-  const n = Math.max(1, Math.ceil((end - a) / dt));
-  const out = new Array(n).fill(0);
+/** 길이(초)에 맞는 칸 너비 */
+export const traceStep = (sec) => Math.max(TRACE_DT, Math.ceil((sec / MAX_BINS) * 1000) / 1000);
+
+/** 기록 배열(ts, vs)에서 [a, b) 구간을 dt 칸으로 묶는다. 표본이 드문 기기(20Hz)에서 생기는 빈 칸은 앞뒤를 이어 채운다. */
+export function sampleTrace(ts, vs, a, b, dt = traceStep(b - a)) {
+  const n = Math.max(1, Math.ceil((b - a) / dt - 1e-9));
+  const out = new Array(n).fill(null);
   let i = 0;
   while (i < ts.length && ts[i] < a) i++;
-  for (; i < ts.length && ts[i] < end; i++) {
+  for (; i < ts.length && ts[i] < b; i++) {
     const k = Math.min(n - 1, Math.floor((ts[i] - a) / dt));
-    if (Math.abs(vs[i]) > Math.abs(out[k])) out[k] = vs[i];
+    if (out[k] === null || Math.abs(vs[i]) > Math.abs(out[k])) out[k] = vs[i];
   }
-  return out.map((v) => Math.round(v * 1000) / 1000);
+  let last = -1;
+  for (let k = 0; k < n; k++) {
+    if (out[k] === null) continue;
+    const gap = k - last;
+    if (last >= 0 && gap * dt < 0.3) for (let j = 1; j < gap; j++) out[last + j] = out[last] + ((out[k] - out[last]) * j) / gap;
+    last = k;
+  }
+  return out.map((v) => Math.round((v ?? 0) * 1000) / 1000);
 }
+
+/** 카드의 떨림(깨진 값이면 빈 것) */
+export const traceOf = (card) => (Array.isArray(card?.trace) && card.trace.every(Number.isFinite) ? card.trace : []);
 
 export function traceDt(card) {
   if (Number.isFinite(card?.dt) && card.dt > 0) return card.dt;
-  const n = card?.trace?.length || 1;
+  const n = traceOf(card).length || 1;
   return ((Number(card?.duration) || 0) + 0.8) / n; // 1단계 카드: 시작 0.3초 전 ~ 끝 0.5초 뒤를 80칸
 }
 
@@ -37,14 +49,14 @@ export function peakIndex(trace) {
  */
 export function alignShift(card, mode) {
   const dt = traceDt(card);
-  if (mode === 'peak') return (peakIndex(card.trace || [0]) + 0.5) * dt;
+  if (mode === 'peak') return (peakIndex(traceOf(card)) + 0.5) * dt;
   return card?.dt ? PRE_ROLL : 0.3;
 }
 
 /** 흔들림 총량: 떨림 크기를 시간으로 더한 값(m/s² × 초). 오래·크게 흔들릴수록 크다. */
 export function shakeTotal(card) {
   const dt = traceDt(card);
-  return (card.trace || []).reduce((s, v) => s + Math.abs(v) * dt, 0);
+  return traceOf(card).reduce((s, v) => s + Math.abs(v) * dt, 0);
 }
 
 export function stats(card) {
@@ -86,6 +98,7 @@ export function compareSentence(A, B, nameA = 'A', nameB = 'B') {
   if (p === null) return '기준 기록(A)의 흔들림이 0이라 견줄 수 없어요.';
   const peakPart = Math.abs(p) < 5
     ? `가장 큰 흔들림이 ${josa(nameA, '과', '와')} 거의 같아요`
+    : p > 99 ? `가장 큰 흔들림이 ${nameA}의 100분의 1도 안 돼요`
     : p > 0 ? `가장 큰 흔들림이 ${nameA}보다 ${p}% 작아요`
     : b.peak >= 2 * a.peak ? `가장 큰 흔들림이 ${nameA}보다 약 ${times(b.peak / a.peak)}배 커요`
     : `가장 큰 흔들림이 ${nameA}보다 ${-p}% 커요`;
@@ -95,9 +108,12 @@ export function compareSentence(A, B, nameA = 'A', nameB = 'B') {
   return `${josa(nameB, '은', '는')} ${peakPart}. ${durPart}.`;
 }
 
+/** 사람이 정한 방법. 앞 지진에서 이어받기만 하고 아직 안 정한 것(guess)은 빈 글. */
+export const sureWhat = (c) => (c.guess ? '' : c.what || '');
+
 /** 카드 제목: 새 카드(번호 있음)는 '무엇을 했나요'를, 옛 카드는 이름을 앞세운다. */
 export function cardTitle(c) {
-  if (c.no && c.what) return `${c.no}번째 · ${c.what}`;
+  if (c.no && c.what) return `${c.no}번째 · ${c.what}${c.guess ? '?' : ''}`;
   return c.name || '';
 }
 
@@ -115,8 +131,8 @@ export function defaultPair(cards) {
   const byTime = cards.slice().sort((x, y) => y.at - x.at);
   const models = byTime.filter((c) => c.place === '내진 모형 위');
   for (const b of models) {
-    if (!b.what) continue;
-    const a = byTime.find((c) => c.place === '책상 위' && c.what === b.what);
+    if (!sureWhat(b)) continue;
+    const a = byTime.find((c) => c.place === '책상 위' && sureWhat(c) === b.what);
     if (a) return [a.id, b.id];
   }
   const a = byTime.find((c) => c.place === '책상 위');
@@ -124,17 +140,19 @@ export function defaultPair(cards) {
   return [byTime[1]?.id ?? byTime[0]?.id ?? null, byTime[0]?.id ?? null];
 }
 
-/** 만든 방법이 다른 두 카드를 견줄 때 한 줄 알림(같거나 모르면 빈 글). */
+/** 두 카드를 그대로 견주면 안 될 때 알림(괜찮거나 모르면 빈 글). */
 export function pairWarning(A, B) {
-  if (!A || !B || !A.what || !B.what || A.what === B.what) return '';
-  return `두 카드는 지진을 만든 방법이 달라요(${A.what}, ${B.what}). 같은 방법끼리 견줘야 공정해요.`;
+  if (!A || !B) return '';
+  const [a, b] = [A, B].map(sureWhat);
+  return [a && b && a !== b && `두 카드는 지진을 만든 방법이 달라요(${a}, ${b}). 같은 방법끼리 견줘야 공정해요.`,
+    (A.axes === 3) !== (B.axes === 3) && '하나는 예전에 담은 카드라 위아래 흔들림만 그려져 있어요. 그림 높이 말고 표의 숫자로 견줘 주세요.'].filter(Boolean).join(' ');
 }
 
 /** 같은 방법·같은 자리 카드가 두 장 넘게 모이면 횟수·평균·가장 작게~크게. */
 export function groupStats(cards) {
   const m = new Map();
   for (const c of cards) {
-    if (!c.what) continue;
+    if (!sureWhat(c)) continue;
     const key = `${c.what}\u0000${c.place || ''}`;
     if (!m.has(key)) m.set(key, { what: c.what, place: c.place || '', peaks: [] });
     m.get(key).peaks.push(Number(c.peak) || 0);

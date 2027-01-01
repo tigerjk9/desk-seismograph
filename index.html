@@ -6,6 +6,10 @@
   <title>책상 지진계</title>
   <meta name="description" content="휴대폰을 책상에 눕히면 움직임 센서가 책상의 떨림을 종이 드럼에 그려 주는 교실 지진계">
   <meta name="theme-color" content="#0e3b3f">
+  <meta property="og:title" content="책상 지진계">
+  <meta property="og:description" content="휴대폰을 책상에 눕히면 책상의 떨림이 종이 드럼에 붉은 잉크로 그려져요. 지진을 만들고, 견주고, 모아 봐요.">
+  <meta property="og:image" content="https://desk-seismograph.vercel.app/icons/og.png">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -25,13 +29,14 @@
       <button class="icon-btn" id="sound-btn" aria-pressed="true" title="흔들림 소리 켜고 끄기">소리 켬</button>
     </div>
   </header>
+  <div class="facts-bar" id="facts" role="status"></div>
 
   <main>
     <!-- 1. 종이 드럼 -->
     <section id="view-drum" class="view" role="tabpanel" aria-labelledby="tab-drum">
       <div class="readouts" aria-live="off">
         <div class="readout"><span class="k">지금 흔들림</span><span class="v mono" id="now-val">0.00</span><span class="u">m/s²</span></div>
-        <div class="readout"><span class="k">가장 큰 흔들림</span><span class="v mono" id="max-val">0.00</span><span class="u">m/s²</span></div>
+        <div class="readout"><span class="k">가장 큰 흔들림</span><span class="v mono" id="max-val">0.00</span><span class="u">m/s²</span><button id="max-zero" aria-label="가장 큰 흔들림을 0으로">0으로</button></div>
         <div class="readout wide">
           <span class="k">마지막 지진</span>
           <span class="v" id="last-val">아직 없어요</span>
@@ -41,7 +46,7 @@
 
       <div class="drum-row" id="drum-row">
       <div class="drum-wrap">
-        <canvas id="drum" aria-label="종이 드럼 지진 기록. 가로는 시간, 세로는 책상의 떨림입니다." role="img"></canvas>
+        <canvas id="drum" tabindex="-1" aria-label="종이 드럼 지진 기록. 가로는 시간, 세로는 책상의 떨림입니다." role="img"></canvas>
         <p class="drum-empty" id="drum-empty" hidden></p>
         <div class="flash" id="flash" aria-hidden="true" hidden>
           <span class="flash-level" id="flash-level"></span>
@@ -52,10 +57,13 @@
       <section class="quake-card" id="quake-panel" aria-labelledby="quake-title" hidden>
         <h2 id="quake-title"><span id="quake-no"></span> <span class="stamp-mini" id="quake-feel"></span></h2>
         <p class="facts" id="quake-facts"></p>
+        <button type="button" id="quake-next" hidden></button>
+        <label class="place-row">기기 자리
+          <select id="card-place"></select></label>
         <fieldset class="chips" id="quake-chips">
           <legend>무엇을 했나요?</legend>
         </fieldset>
-        <p class="inherit" id="quake-inherit" hidden>앞 지진과 같은 방법으로 적었어요. 다르면 바꿔 주세요.</p>
+        <p class="inherit" id="quake-inherit" hidden>앞 지진과 같은 방법인가요? <button type="button" id="quake-same"></button></p>
         <div class="row">
           <label>직접 쓰기 <input id="quake-what" maxlength="30" placeholder="예: 필통 떨어뜨리기" autocomplete="off"></label>
         </div>
@@ -72,8 +80,9 @@
         <div class="practice" id="practice-tools" hidden>
           <button class="big" id="thump-btn">쿵! 흉내 내기 <kbd>Space</kbd></button>
           <button id="mic-btn" aria-pressed="false">소리로 흔들기</button>
+          <button id="sensor-btn">센서 켜기</button>
         </div>
-        <label>기기 자리
+        <label>다음 지진의 기기 자리
           <select id="quake-place">
             <option>책상 위</option>
             <option>내진 모형 위</option>
@@ -100,8 +109,8 @@
       </div>
 
       <details class="feel-help">
-        <summary>규모 느낌이 뭐예요?</summary>
-        <p>진짜 지진의 규모가 아니라, 이 책상이 흔들린 정도를 0~7로 나눈 거예요. 진짜 지진에서 곳마다 다르게 느끼는 흔들림의 세기는 '진도'라고 해요.</p>
+        <summary>흔들림 단계가 뭐예요?</summary>
+        <p>이 자리가 흔들린 정도를 교실에서 견주기 좋게 0~7로 나눈 거예요. 같은 지진도 자리마다 단계가 달라요. 진짜 지진에서는 이렇게 곳마다 다른 흔들림의 세기를 '진도', 지진 하나의 크기를 '규모'라고 해요.</p>
       </details>
 
     </section>
@@ -119,6 +128,7 @@
         <p>아직 카드가 없어요. 종이 드럼에서 지진을 만들면 여기에 쌓여요.</p>
         <button class="primary go-drum">종이 드럼으로 가기</button>
       </div>
+      <p class="note" id="scale"></p>
       <div class="cards" id="cards"></div>
       <div class="panel groups" id="groups" hidden>
         <h2>같은 방법끼리</h2>
@@ -199,11 +209,11 @@
           <h2>이 기기는 관측소</h2>
           <div class="row">
             <label>이름 <input id="st-name" maxlength="16" placeholder="예: 3모둠" autocomplete="off"></label>
-            <label>지진 난 곳에서 거리 <span class="inline"><input id="st-dist" type="number" min="0" max="100" step="0.5" value="0" inputmode="decimal"> m</span></label>
+            <label>지진 난 곳에서 거리 <span class="inline"><input id="st-dist" type="number" min="0" max="100" step="0.1" placeholder="예: 4" inputmode="decimal"> m</span></label>
           </div>
           <div class="row">
             <button id="st-start" class="primary">측정 시작</button>
-            <span class="mono st-live" id="st-live">측정 전</span>
+            <span class="st-live" id="st-live">측정 전</span>
           </div>
           <div class="row"><button id="st-qr">결과 QR 띄우기</button></div>
           <div class="qr-box" id="qr-box" hidden>
@@ -224,13 +234,14 @@
             <summary>직접 적기</summary>
             <form class="row" id="manual-form">
               <label>이름 <input id="m-name" maxlength="16" placeholder="예: 3모둠" autocomplete="off"></label>
-              <label>거리(m) <input id="m-dist" type="number" min="0" max="100" step="0.5" required inputmode="decimal"></label>
-              <label>흔들림 <input id="m-peak" type="number" min="0" max="200" step="0.001" required inputmode="decimal"></label>
+              <label>거리(m) <input id="m-dist" type="number" min="0" max="100" step="0.1" required inputmode="decimal"></label>
+              <label>흔들림 <input id="m-peak" type="number" min="0" max="200" step="any" required inputmode="decimal"></label>
               <button type="submit">더하기</button>
             </form>
           </details>
           <canvas id="graph" aria-label="거리와 흔들림 그래프" role="img"></canvas>
           <p class="trend" id="trend" aria-live="polite"></p>
+          <p class="note">지진의 <b>규모</b>는 하나예요. 이렇게 곳마다 다른 흔들림의 세기는 <b>진도</b>라고 해요.</p>
           <table class="stations" id="st-table" hidden>
             <thead><tr><th>관측소</th><th>거리(m)</th><th>흔들림(m/s²)</th><th>지속(초)</th><th></th></tr></thead>
             <tbody id="st-rows"></tbody>
@@ -241,6 +252,14 @@
       </div>
     </section>
   </main>
+
+  <footer class="foot">
+    <img src="icons/profile-caricature.jpg" alt="" width="56" height="56" loading="lazy">
+    <div>
+      <p><strong>닷커넥터(김진관)</strong> · 질문 중심 수업과 학습과학을 연구하는 초등 교사가 만들었어요.</p>
+      <p><a href="https://tigerjk9.github.io/" rel="noopener">블로그</a> · <a href="https://tigerjk9.github.io/about/" rel="noopener">소개</a></p>
+    </div>
+  </footer>
 
   <!-- 시작 화면 -->
   <div class="overlay" id="start" role="dialog" aria-modal="true" aria-labelledby="start-title">
@@ -264,7 +283,10 @@
     </div>
   </div>
 
-  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  <div class="notes">
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+    <div class="toast" id="undo" hidden><span id="undo-text" role="status"></span> <button id="undo-btn"></button></div>
+  </div>
 
   <script type="module" src="js/main.js"></script>
 </body>
