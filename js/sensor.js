@@ -1,5 +1,5 @@
 // 떨림 공급원 두 가지: 진짜 움직임 센서(DeviceMotion)와 센서 없는 기기용 연습 흉내(누르기·끌기·마이크).
-// 둘 다 onSample({ t, v, mag, held }) 로 같은 꼴의 표본을 낸다. t는 performance.now() 기준 초, held는 기기를 든 동안 true.
+// 둘 다 onSample({ t, v, mag, held }) 로 같은 꼴의 표본을 낸다. t는 performance.now() 기준 초, held는 기기를 든 동안 true, from은 들기 시작했을 만한 때.
 import { MotionFilter, LiftWatch } from './signal.js';
 
 const nowSec = () => performance.now() / 1000;
@@ -55,7 +55,7 @@ export class DeviceSource {
     this.last = a;
     if (got.whole) this.held = this.lift.step(got.whole, t);
     this.count++;
-    this.onSample({ t, ...this.filter.step(...a, t), held: this.held });
+    this.onSample({ t, ...this.filter.step(...a, t), held: this.held, from: this.lift.from });
   }
 }
 

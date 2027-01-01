@@ -27,6 +27,16 @@ export function decodeStation(text) {
   return { name: name || '관측소', distance, peak, duration, at: sec * 1000 };
 }
 
+/** 표를 엑셀에서 열리는 CSV 글로. 셈식으로 읽힐 글(= + - @ 로 시작)은 앞에 '를 붙여 글로 남긴다. 수는 그대로 둔다. */
+export function toCsv(rows) {
+  const cell = (v) => {
+    if (typeof v === 'number') return String(v);
+    const s = String(v ?? '').replace(/^(?=\s*[=+\-@＝＋－＠]|[\t\r\n])/, "'");
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  return `\ufeff${rows.map((r) => r.map(cell).join(',')).join('\r\n')}\r\n`; // 앞의 표시(BOM)가 있어야 엑셀이 한글을 바로 읽는다
+}
+
 function round(x, d) {
   const n = Number(x);
   if (!Number.isFinite(n)) return 0;

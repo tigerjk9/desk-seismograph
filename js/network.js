@@ -117,6 +117,26 @@ export class Scanner {
   }
 }
 
+/**
+ * 점 옆에 이름 놓기: 다른 점과 이름에 겹치지 않고 제 점에 가장 가까운 첫 자리에 놓는다. 온 이름이 안 들어가면 줄이고, 그래도 안 되면 뺀다(표에는 다 있다).
+ * @returns [{ text, x, y, w, h }] 왼쪽 위 모서리와 크기
+ */
+export function placeNames(dots, { x0, x1, y0, y1, dot, line, wide }) {
+  const far = (r, d) => Math.hypot(Math.max(r.x - d.x, 0, d.x - r.x - r.w), Math.max(r.y - d.y, 0, d.y - r.y - r.h));
+  const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const taken = dots.map((d) => ({ x: d.x - dot, y: d.y - dot, w: 2 * dot, h: 2 * dot })), out = [];
+  for (const d of dots) {
+    const short = [...d.name].length > 5 ? [`${[...d.name].slice(0, 4).join('')}…`] : [];
+    const spots = [d.name, ...short].flatMap((text) => {
+      const w = wide(text), right = d.x + dot + line / 9, left = d.x - dot - line / 9 - w, mid = d.x - w / 2;
+      return [[right, -1], [left, -1], [right, -0.5], [left, -0.5], [right, 0], [left, 0], [mid, -1.45], [mid, 0.45]].map(([x, k]) => ({ text, x, y: d.y + k * line, w, h: line }));
+    });
+    const at = spots.find((r) => r.x >= x0 && r.x + r.w <= x1 && r.y >= y0 && r.y + r.h <= y1 && !taken.some((o) => hit(r, o)) && dots.every((o) => o === d || far(r, o) > far(r, d)));
+    if (at) { taken.push(at); out.push(at); }
+  }
+  return out;
+}
+
 /** 거리(가로)-흔들림(세로) 점 그래프. 선은 이웃한 거리의 점(같은 거리는 평균)을 잇기만 한다. */
 export function drawGraph(canvas, stations) {
   const dpr = window.devicePixelRatio || 1;
@@ -165,16 +185,14 @@ export function drawGraph(canvas, stations) {
   byDistance(stations).forEach((p) => ctx.lineTo(X(p.x), Y(p.y)));
   ctx.stroke();
 
-  for (const s of stations) {
-    ctx.fillStyle = '#b3202a';
-    ctx.beginPath(); ctx.arc(X(s.distance), Y(s.peak), 7 * dpr, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#2b2118';
-    ctx.font = `bold ${14 * dpr}px ${SANS}`;
-    const nearRight = X(s.distance) > w * 0.75;
-    ctx.textAlign = nearRight ? 'right' : 'left';
-    ctx.textBaseline = 'bottom';
-    ctx.fillText(s.name, X(s.distance) + (nearRight ? -9 : 9) * dpr, Y(s.peak) - 4 * dpr);
-  }
+  const dots = stations.map((s) => ({ name: s.name, x: X(s.distance), y: Y(s.peak) }));
+  ctx.fillStyle = '#b3202a';
+  for (const d of dots) { ctx.beginPath(); ctx.arc(d.x, d.y, 7 * dpr, 0, Math.PI * 2); ctx.fill(); }
+  ctx.fillStyle = '#2b2118';
+  ctx.font = `bold ${14 * dpr}px ${SANS}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  for (const t of placeNames(dots, { x0: L, x1: w - 4 * dpr, y0: 2 * dpr, y1: h - B, dot: 7 * dpr, line: 18 * dpr, wide: (n) => ctx.measureText(n).width })) ctx.fillText(t.text, t.x, t.y + t.h / 2);
   if (!stations.length) {
     // 눈금 글자와 겹치지 않게 종이색 띠를 깔고 그 위에 쓴다
     const msg = '관측소 QR을 읽으면 여기에 점이 찍혀요';

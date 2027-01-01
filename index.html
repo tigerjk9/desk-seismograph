@@ -145,7 +145,7 @@
           <li>기기는 책상 가운데에 눕혀 두고, 들고 흔들지 않아요.</li>
         </ul>
       </div>
-      <div class="row end"><button id="cards-clear" class="danger">카드 모두 지우기</button></div>
+      <div class="row end"><button id="cards-csv">표로 저장</button><button id="cards-clear" class="danger">카드 모두 지우기</button></div>
     </section>
 
     <!-- 3. 겹쳐 보기 -->
@@ -193,6 +193,7 @@
           <figure><img id="real-img" alt="불러온 진짜 지진 기록 그림"><figcaption id="real-cap">진짜 지진 기록</figcaption></figure>
           <figure><canvas id="real-mine" role="img" aria-label="우리 교실 A 기록"></canvas><figcaption id="mine-cap">우리 교실 기록(A)</figcaption></figure>
         </div>
+        <p class="note">불러온 그림은 저장하지 않아요. 새로 고치거나 창을 닫으면 다시 불러와야 해요.</p>
         <p class="note">진짜 지진은 몇십 초에서 몇 분까지 흔들려요. 눈금 크기도 우리 그림과 달라요.</p>
       </div>
     </section>
@@ -247,7 +248,7 @@
             <tbody id="st-rows"></tbody>
           </table>
           <p class="note">기기마다 조금씩 다르게 재요. 같은 기종끼리 견줘요.</p>
-          <div class="row end"><button id="st-clear" class="danger">관측 결과 모두 지우기</button></div>
+          <div class="row end"><button id="st-csv">표로 저장</button><button id="st-clear" class="danger">관측 결과 모두 지우기</button></div>
         </div>
       </div>
     </section>

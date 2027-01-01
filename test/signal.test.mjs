@@ -193,6 +193,31 @@ test('기기를 든 것과 센 쿵을 가린다', () => {
   for (const f of [6, 10, 14]) assert.equal(held((t) => [0, 0, 9.81 + (t > 5 ? 20 * Math.exp((5 - t) / 0.2) * Math.sin(2 * Math.PI * f * (t - 5) + 1) : 0)]), 0, `쿵 ${f}Hz`);
 });
 
+test('지진 뒤 곧 기기를 들면 들기 전 값으로 남고, 너무 빠르면 놓쳤다고 알린다. 그냥 든 것은 카드가 아니다', () => {
+  const smooth = (x) => { const k = Math.min(1, Math.max(0, x)); return k * k * (3 - 2 * k); };
+  // 쿵(wait 초 뒤에 듦, 없으면 그냥 들기) → 손 떨림과 함께 dur 초에 걸쳐 기울여 들고 6초 뒤 내려놓는다
+  const lift = (hz, dur, wait) => {
+    const up = 8.01, events = [], f = new MotionFilter(), w = new LiftWatch(), d = new QuakeDetector({ threshold: 0.06 });
+    let held = false, from = Infinity, lost = false, top = 0;
+    for (let t = 0; t < 20; t += 1 / hz) {
+      const a = 0.4 * (smooth((t - up) / dur) - smooth((t - up - 6) / dur)), s = t - up + wait, hand = t > up && t < up + 6 + dur ? smooth((t - up) / 0.3) : 0;
+      const g = [9.81 * Math.sin(a) + 0.3 * hand * Math.sin(11 * t), 0.2 * hand * Math.sin(13 * t), 9.81 * Math.cos(a) + 0.8 * hand * Math.sin(12 * t) + (s > 0 ? 1.5 * Math.exp(-s / 0.1) * Math.sin(2 * Math.PI * 9 * s + 1) : 0)];
+      const { mag } = f.step(...g, t), now = w.step(g, t);
+      if (t > 3 && t < up) top = Math.max(top, mag);
+      if (now && !held) { from = w.from; lost = d.cut(t - 0.8, from); } else if (held && !now) from = Infinity;
+      held = now;
+      if (t > 3) for (let e = d.push(t, mag, t >= from); e; e = d.take()) events.push(e);
+    }
+    return { events, lost, ok: events.length === 1 && Math.abs(events[0].peak - top) < 0.01 && events[0].duration < wait };
+  };
+  for (const hz of [20, 60, 100]) for (const dur of [0.4, 1, 2]) {
+    assert.equal(lift(hz, dur).events.length, 0, `그냥 들기 ${hz}Hz ${dur}초`);
+    for (const wait of [0.7, 0.9, 1.2]) assert.ok(lift(hz, dur, wait).ok, `${hz}Hz ${dur}초에 들기, ${wait}초 뒤`);
+    const soon = lift(hz, dur, 0.3);
+    assert.ok(soon.lost || soon.ok, `${hz}Hz ${dur}초에 들기, 0.3초 뒤`);
+  }
+});
+
 test('추세: 이웃끼리 견준 사실만 말한다', () => {
   const say = (...ys) => trendSentence(ys.map(([distance, peak]) => ({ distance, peak })));
   assert.match(say([0, 3], [2, 0.8], [4, 0.3], [6, 0.15], [8, 0.1]), /약해졌어요.*4번 모두/);
