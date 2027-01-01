@@ -76,12 +76,13 @@ function whenText(at) {
 }
 
 // ---------- 같은 자리 두 번 누르기 ----------
-// 누른 뒤 0.7초 안에 같은 자리를 또 누른 것은 한 번으로 친다(지우기를 두 번 톡 하면 올라온 다음 카드까지 지워지지 않게).
+// 누른 뒤 0.7초 안에 같은 자리를 또 누른 것은 한 번으로 친다(지우기를 두 번 톡 하면 올라온 다음 카드까지 지워지거나, 쪽지가 걷힌 자리의 드럼이 울리지 않게).
 // 연달아 누르는 것이 일인 '쿵!'·드럼·방법 고르기·탭은 막지 않는다.
 let tap = null;
+const again = (e) => tap && e.timeStamp - tap.at < 700 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 24;
 document.addEventListener('click', (e) => {
   const el = e.target.closest?.('button, a, summary');
-  const same = tap && e.timeStamp - tap.at < 700 && (e.detail ? Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 24 : el === tap.el || !tap.el.isConnected);
+  const same = e.detail ? again(e) : tap && e.timeStamp - tap.at < 700 && (el === tap.el || !tap.el.isConnected);
   if (same && el && e.isTrusted && !el.matches('#thump-btn, .chip, [role="tab"]')) { e.preventDefault(); e.stopImmediatePropagation(); return; }
   tap = { at: e.timeStamp, x: e.clientX, y: e.clientY, el: el || e.target };
 }, true);
@@ -506,7 +507,7 @@ const drumCanvas = $('drum');
 /** 손으로 누른 단추에 초점이 남아 Space 가 그 단추를 또 누르지 않게, 연습 모드에서는 초점을 드럼으로 옮긴다. */
 function toDrum(e) { if (e.detail && state.mode === 'practice') drumCanvas.focus({ preventScroll: true }); }
 let lastPointer = null;
-drumCanvas.addEventListener('pointerdown', (e) => { lastPointer = { x: e.clientX, y: e.clientY, t: e.timeStamp }; thump(); });
+drumCanvas.addEventListener('pointerdown', (e) => { if (again(e) && tap.el.matches('button')) return; lastPointer = { x: e.clientX, y: e.clientY, t: e.timeStamp }; thump(); });
 drumCanvas.addEventListener('pointermove', (e) => {
   if (!lastPointer || !e.buttons || state.mode !== 'practice') return;
   const d = Math.hypot(e.clientX - lastPointer.x, e.clientY - lastPointer.y);

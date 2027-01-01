@@ -68,7 +68,7 @@ python3 -m http.server 8000
 | `js/store.js` | 브라우저 저장 |
 | `js/app.js`, `js/main.js` | 화면 묶기 |
 | `sw.js`, `manifest.webmanifest`, `icons/` | 오프라인, 홈 화면 |
-| `fonts/` | SUITE(SIL Open Font License 1.1, `OFL-SUITE.txt`) |
+| `fonts/` | SUITE(SIL Open Font License 1.1, `OFL-SUITE.txt`). 화면에서 호박색은 지금 누를 단추, 붉은 잉크는 떨림과 도장, 밝은 청록은 켜진 상태에만 씁니다 |
 | `vendor/` | qrcode-generator 2.0.4(MIT), jsQR 1.4.0(Apache-2.0) |
 | `vercel.json` | 배포 설정(센서·카메라 권한 정책, 서비스 워커 캐시) |
 

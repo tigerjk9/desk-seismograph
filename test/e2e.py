@@ -362,6 +362,8 @@ try:
         p2.click("#tab-network"); p2.fill("#st-dist", "4"); p2.click("#st-start"); quake(p2)
         was = p2.inner_text("#qr-text"); quake(p2)
         check("관측소: 지진 하나에 값이 잠기고 QR이 저절로, 다음 떨림에도 그대로", p2.is_visible("#qr-box") and "4m" in was and p2.inner_text("#qr-text") == was, was)
+        pg.click("#tab-drum"); quake(pg); had = pg.evaluate("window.__dsm.state.stamps.length"); pg.click(".chip"); q = pg.locator("#quake-drop").bounding_box(); pg.locator("#quake-drop").dblclick(); pg.wait_for_timeout(1800)
+        check("'이 지진은 빼기' 두 번 톡에 걷힌 자리의 드럼이 울리지 않는다", pg.evaluate("window.__dsm.state.stamps.length") <= had and pg.evaluate(f"document.elementFromPoint({q['x'] + q['width'] / 2}, {q['y'] + q['height'] / 2}).id") == "drum")
         ctx.close()
 
         # ---------- 5. 모바일 390px ----------

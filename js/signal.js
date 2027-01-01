@@ -42,7 +42,6 @@ export class MotionFilter {
 }
 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-
 /**
  * 기기를 들었는지 보기: 중력을 포함한 값을 천천히 따라가다가(1Hz 아래) 놓여 있던 값에서 크게 벗어나면 든 것이다.
  * 기울이면 중력 방향이 바뀌고, 들고 걸으면 느린 흔들림이 생긴다. 책상의 쿵은 빨라서 여기에는 거의 안 남는다.
@@ -122,7 +121,6 @@ export function feel(peak) {
 export const FEEL_STEPS = FEEL.map(([min, label], level) => ({ level, min, label }));
 
 const medianOf = (xs) => median(xs.slice().sort((a, b) => a - b));
-
 /**
  * 흔들림 사건 찾기.
  * - 시작: 0.15초 안에 문턱을 넘은 표본이 둘 이상(한 표본만 튄 것은 아니다). 이어짐은 그보다 낮은 문턱으로 본다.
