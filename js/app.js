@@ -4,8 +4,8 @@ import { DeviceSource, PracticeSource } from './sensor.js';
 import { drawDrum, drawMini, drawOverlay, clock, soften, unitText, SANS } from './drum.js';
 import { sampleTrace, traceStep, traceOf, PRE_ROLL, traceDt, alignShift, stats, compareSentence, cardLabel, cardTitle, sureWhat, defaultPair, pairWarning, groupStats } from './overlay.js';
 import { Sound } from './sound.js';
-import { store, evict, upsertStation, MAX_CARDS, MAX_STATIONS } from './store.js';
-import { encodeStation, decodeStation } from './codec.js';
+import { store, evict, upsertStation, swapStations, autoName, MAX_CARDS, MAX_STATIONS } from './store.js';
+import { encodeStation, decodeStation, toCsv } from './codec.js';
 import { renderQR, decodeImageFile, Scanner, drawGraph } from './network.js';
 
 const $ = (id) => document.getElementById(id);
@@ -76,6 +76,20 @@ function whenText(at) {
   return d.toDateString() === new Date().toDateString() ? time : `${d.getMonth() + 1}월 ${d.getDate()}일 ${time}`;
 }
 
+const two = (n) => String(n).padStart(2, '0');
+const dayText = (d) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+const stampText = (at) => (at ? `${dayText(new Date(at))} ${clock(at)}` : '');
+const fileTime = (at) => stampText(at).replace(/[-:]/g, '').replace(' ', '-');
+/** 파일로 이 기기에 내려받는다. */
+function saveFile(name, href) { Object.assign(document.createElement('a'), { download: `책상지진계-${name}`, href }).click(); }
+/** 표를 CSV 로 내려받는다. */
+function saveTable(name, head, rows) {
+  const url = URL.createObjectURL(new Blob([toCsv([head, ...rows])], { type: 'text/csv;charset=utf-8' }));
+  saveFile(`${name}-${fileTime(Date.now())}.csv`, url);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  toast('표를 이 기기에 저장했어요. 적은 이름과 글이 그대로 들어 있어요.', 3600);
+}
+
 // ---------- 같은 자리 두 번 누르기 ----------
 // 누른 뒤 0.7초 안에 같은 자리를 또 누른 것은 한 번으로 친다(지우기를 두 번 톡 하면 올라온 다음 카드까지 지워지거나, 쪽지가 걷힌 자리의 드럼이 울리지 않게).
 // 연달아 누르는 것이 일인 '쿵!'·드럼·방법 고르기·탭은 막지 않는다.
@@ -91,6 +105,7 @@ document.addEventListener('input', () => { tap = null; }, true); // 글을 고�
 document.addEventListener('keydown', (e) => { if (e.repeat && e.key === 'Enter' && e.target.closest?.('button')) e.preventDefault(); }, true);
 
 // ---------- 되돌리기 ----------
+const UNDO_MS = 12000;
 const undos = []; // { text, label, back }. 맨 나중 것이 보인다
 function showUndo() {
   const u = undos.at(-1);
@@ -103,7 +118,7 @@ function showUndo() {
 function offer(text, back, { label = '되돌리기', focus = true } = {}) {
   const u = { text, label, back };
   undos.push(u);
-  setTimeout(() => { const i = undos.indexOf(u); if (i >= 0) { undos.splice(i, 1); showUndo(); } }, 12000);
+  setTimeout(() => { const i = undos.indexOf(u); if (i >= 0) { undos.splice(i, 1); showUndo(); } }, UNDO_MS);
   $('toast').hidden = true;
   showUndo();
   if (focus) $('undo-btn').focus({ preventScroll: true });
@@ -275,7 +290,7 @@ $('max-zero').addEventListener('click', () => { state.sessionMax = 0; });
 $('calib-btn').addEventListener('click', () => { if (state.source) startCalibration(); });
 
 // ---------- 표본 받기 ----------
-function onSample({ t, v, mag, held = false }) {
+function onSample({ t, v, mag, held = false, from = t }) {
   state.sampleAt = t;
   if (state.calibrating) { state.calibrating.mags.push(mag); }
   if (state.paused) return;
@@ -296,10 +311,10 @@ function onSample({ t, v, mag, held = false }) {
   const lift = state.lifts.at(-1);
   if (held && !(lift?.to > t)) {
     // 든 것을 알아챘을 때는 이미 조금 전부터 들리고 있었다
-    state.lifts = [...state.lifts.slice(-20), { from: t - 0.8, to: Infinity }];
-    detector.cut(t - 0.8);
-    if (state.station?.seen) state.station.seen = state.station.seen.filter((s) => s.t < t - 0.8);
-    toast('기기를 들었어요. 들고 있는 동안은 지진으로 치지 않아요.', 3600);
+    state.lifts = [...state.lifts.slice(-20), { from, to: Infinity }];
+    const lost = detector.cut(t - 0.8, from);
+    if (state.station?.seen) state.station.seen = state.station.seen.filter((s) => s.t < from);
+    toast(`기기를 들었어요. ${lost ? '들기 바로 전에 온 지진은 빠졌을 수 있어요.' : '들고 있는 동안은 지진으로 치지 않아요.'}`, 3600);
   } else if (!held && lift?.to === Infinity) lift.to = t;
 
   detector.step = state.source.step || 0;
@@ -314,8 +329,8 @@ function onSample({ t, v, mag, held = false }) {
     }
     const skip = touched || inLift(s.t), st = state.station;
     if (st?.phase === 'wait' && !skip && s.t >= st.from) {
-      st.seen.push(s); // 들기 시작한 떨림을 뺄 수 있게 1초 묵혔다가 반영한다
-      while (st.seen[0].t < s.t - 1) st.max = Math.max(st.max, st.seen.shift().ex);
+      st.seen.push(s); // 들기 시작한 떨림을 뺄 수 있게 3초 묵혔다가 반영한다
+      while (st.seen[0].t < s.t - 3) st.max = Math.max(st.max, st.seen.shift().ex);
     }
     drain(detector.push(s.t, s.mag, skip));
   }
@@ -352,7 +367,7 @@ function watchSensor(t) {
 function onQuake(ev) {
   const fe = feel(ev.peak);
   const carry = nowSec() - state.lastWhatAt < CARRY_SEC ? state.lastWhat : '';
-  const from = ev.start - PRE_ROLL, dt = traceStep(ev.end + 0.5 - from);
+  const from = ev.start - PRE_ROLL, to = Math.min(ev.end + 0.5, ev.until), dt = traceStep(to - from);
   const card = {
     id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     what: carry,
@@ -362,7 +377,7 @@ function onQuake(ev) {
     duration: Math.round(ev.duration * 100) / 100,
     at: Math.round((ev.peakAt + state.wallOffset) * 1000),
     // 카드용 떨림: 지진 시작 0.3초 전 ~ 끝 0.5초 뒤. axes 3 은 세 축을 합친 값이라는 표시(옛 카드는 위아래만)
-    trace: sampleTrace(state.ts, state.vs.map((v) => soften(v, state.noise.mean)), from, ev.end + 0.5, dt),
+    trace: sampleTrace(state.ts, state.vs.map((v) => soften(v, state.noise.mean)), from, to, dt),
     dt,
     axes: 3,
     place: $('quake-place').value,
@@ -395,7 +410,11 @@ function onQuake(ev) {
   syncCards();
 }
 
-const topNo = (cards) => (state.topNo = cards.reduce((m, c) => Math.max(m, Number(c.no) || 0), state.topNo));
+/** 지금까지 쓴 가장 큰 번호. 모두 지우고 되돌릴 수도 없게 되면 0. 지운 때를 저장해 두어 다른 창도 안다. */
+function topNo(cards) {
+  const gone = store.me().gone, live = gone && Math.abs(Date.now() - gone.at) < UNDO_MS + 3000;
+  return (state.topNo = cards.reduce((m, c) => Math.max(m, Number(c.no) || 0), Math.max(live ? gone.no : 0, cards.length ? state.topNo : 0)));
+}
 const cardBy = (id) => store.cards().find((c) => c.id === id);
 /** '방금 지진' 패널을 이 카드로 채운다. */
 function showQuake(id) {
@@ -452,6 +471,7 @@ function removeCards(ids, text) {
   const gone = store.cards().filter((c) => ids.includes(c.id));
   if (!gone.length) return;
   const stamps = state.stamps.filter((s) => ids.includes(s.cardId));
+  store.saveMe({ gone: { no: topNo(store.cards()), at: Date.now() } });
   store.change('cards', (cards) => cards.filter((c) => !ids.includes(c.id)));
   syncCards();
   offer(text, () => {
@@ -592,16 +612,12 @@ $('png-btn').addEventListener('click', () => {
   ctx.textBaseline = 'middle';
   const end = viewEnd();
   const d = new Date((end + state.wallOffset) * 1000);
-  ctx.fillText(`책상 지진계 기록 · ${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${clock(d.getTime())}`, 24, head / 2);
+  ctx.fillText(`책상 지진계 기록 · ${stampText(d.getTime())}`, 24, head / 2);
   ctx.save();
   ctx.translate(0, head);
   drawDrum(ctx, { ...drumOpts(w, h, 1, end), pen: false, rewinding: false, windowSec: Math.max(10, windowSec()) });
   ctx.restore();
-  const a = document.createElement('a');
-  const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${clock(d.getTime()).replace(/:/g, '')}`;
-  a.download = `책상지진계-${stamp}.png`;
-  a.href = c.toDataURL('image/png');
-  a.click();
+  saveFile(`${fileTime(d.getTime())}.png`, c.toDataURL('image/png'));
   toast('기록 그림을 내려받았어요.');
 });
 
@@ -732,6 +748,12 @@ function renderVerdict(sorted = store.cards().slice().sort((a, b) => b.peak - a.
 }
 $('predict').value = store.predict();
 $('predict').addEventListener('input', (e) => { store.savePredict(e.target.value); renderVerdict(); });
+$('cards-csv').addEventListener('click', () => {
+  const cards = store.cards();
+  if (!cards.length) { toast('아직 카드가 없어요.'); return; }
+  saveTable('지진카드', ['지진', '방법', '기기 자리', '가장 큰 흔들림(m/s²)', '흔들림 단계', '흔들린 시간(초)', '잰 시각'],
+    cards.map((c) => [c.name, sureWhat(c), c.place, c.peak, c.level, c.duration, stampText(c.at)]));
+});
 $('cards-clear').addEventListener('click', () => {
   const all = store.cards().map((c) => c.id);
   if (!all.length || !confirm(`견주기 카드 ${all.length}장을 모두 지울까요?`)) return;
@@ -831,10 +853,7 @@ $('ov-png').addEventListener('click', () => {
   ctx.font = FOOT_FONT;
   ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; // drawOverlay가 오른쪽 정렬을 남기므로 되돌린다
   lines.forEach((ln, i) => ctx.fillText(ln, 24, h + 15 + 18 + i * 36));
-  const a = document.createElement('a');
-  a.download = `책상지진계-겹쳐보기-${new Date().toISOString().slice(0, 10)}.png`;
-  a.href = c.toDataURL('image/png');
-  a.click();
+  saveFile(`겹쳐보기-${dayText(new Date())}.png`, c.toDataURL('image/png'));
   toast('겹친 그림을 내려받았어요.');
 });
 
@@ -931,7 +950,7 @@ function showQR() {
   $('qr-box').hidden = !on;
   paintStation();
   if (!on) return;
-  const payload = encodeStation({ name: $('st-name').value.trim() || `${distance}m 관측소`, distance, peak: s.peak, duration: s.duration, at: s.at });
+  const payload = encodeStation({ name: $('st-name').value.trim() || autoName(distance), distance, peak: s.peak, duration: s.duration, at: s.at });
   renderQR($('qr'), payload);
   const d = decodeStation(payload);
   $('qr-text').textContent = `${d.name} · ${d.distance}m · 가장 큰 흔들림 ${f2(d.peak)} m/s²${d.duration < 0.05 ? '' : ` · ${d.duration.toFixed(1)}초`}`;
@@ -976,10 +995,14 @@ function addStation(st) {
   const ask = (text, back, label) => offer(text, back, { focus: false, label });
   if (r.how === 'full') toast(`관측소는 ${MAX_STATIONS}곳까지 받아요. 안 쓰는 것을 빼고 다시 읽어 주세요.`, 5000);
   else if (r.how === 'same') toast(`이미 받은 결과예요: ${r.name} (${say(st)})`);
-  else if (r.how === 'old') ask(`${r.name}에는 더 나중에 잰 값(${say(r.old)})이 있어 그대로 두었어요.`, () => swapStations([r.old], [{ ...st, name: r.old.name, from: r.old.from }]), '이것으로 바꾸기');
+  else if (r.how === 'old') ask(`${r.name}에는 더 나중에 잰 값(${say(r.old)})이 있어 그대로 두었어요.`, () => putBack([r.old], [{ ...st, name: r.old.name, from: r.old.from }]), '이것으로 바꾸기');
   // 자리를 옮겨 쟀으면 둘 다 있어야 하고, 거리를 잘못 적었다 고친 것이면 앞 자리를 빼야 한다. 사람이 고른다
-  else if (r.how === 'also' && r.old) ask(`받았어요: ${r.name} (${say(st)}). 앞서 잰 ${r.old.name}(${say(r.old)})도 그대로 두었어요.`, () => removeStations([r.old.name], `${r.old.name}(${say(r.old)}) 결과를 뺐어요.`), '앞 자리 빼기');
-  else if (r.how === 'again' || r.how === 'fixed') ask(`${r.name} 결과를 새 값으로 바꿨어요(${was}).`, () => swapStations([{ ...st, name: r.name }], [r.old]));
+  else if (r.how === 'also' && r.old) ask(`받았어요: ${r.name} (${say(st)}). 앞서 잰 ${r.old.name}(${say(r.old)})도 그대로 두었어요.`, () => removeStations([r.old], `${r.old.name}(${say(r.old)}) 결과를 뺐어요.`), '앞 자리 빼기');
+  else if (r.how === 'again' || r.how === 'fixed' || r.how === 'join') {
+    ask(r.how === 'join' ? `거리를 고쳤어요(${was}). 그 자리에 이미 잰 것이 있어, 더 나중에 잰 ${say(r.row)}만 남겼어요.`
+      : r.how === 'fixed' && r.old.distance === st.distance ? `${r.old.name}에 이름을 붙였어요: ${r.name}`
+        : `${r.name} 결과를 새 값으로 바꿨어요(${was}).`, () => putBack(r.added, r.out));
+  }
   else toast(`${r.how === 'apart' ? '이름이 같은 다른 관측소라 이름을 나눠 받았어요' : '받았어요'}: ${r.name} (${say(st)})`, 3200);
 }
 function onQrText(text) {
@@ -989,15 +1012,25 @@ function onQrText(text) {
     if (!onQrText.warned || t - onQrText.warned > 4) { onQrText.warned = t; toast('책상 지진계 관측소 QR이 아니에요.'); }
     return false;
   }
-  if (onQrText.last === text) return true; // 같은 QR을 계속 비추는 동안 한 번만
-  onQrText.last = text;
   addStation(st);
   return true;
+}
+// 웹캠에 비친 QR은 한 번만 받는다. 화면에서 2초 넘게 사라졌다가 다시 비쳐야 또 받는다(되돌린 것이 비추고 있던 QR로 곧바로 다시 들어오지 않게)
+const shown = new Map(); // QR 글 → 마지막으로 비친 때
+function onCamText(text) {
+  const t = nowSec(), back = !(t - shown.get(text) < 2);
+  shown.set(text, t);
+  const st = decodeStation(text);
+  if (back || !st) onQrText(text);
+  else if (putBack.at > t - 2 && !store.stations().some((s) => s.at === st.at && s.peak === st.peak)) {
+    putBack.at = 0;
+    toast('비추고 있는 이 QR은 치웠다가 다시 비추면 받아요.', 3600);
+  }
 }
 
 $('cam-btn').addEventListener('click', async () => {
   if (scanner) { stopCam(); return; }
-  const sc = (scanner = new Scanner($('cam'), onQrText));
+  const sc = (scanner = new Scanner($('cam'), onCamText));
   sc.onEnded = () => { if (scanner === sc) stopCam(); };
   $('cam-btn').disabled = true; // 켜는 중에는 두 번 누르지 않게
   try {
@@ -1031,7 +1064,6 @@ $('qr-file').addEventListener('change', async (e) => {
   try {
     const text = await decodeImageFile(file);
     if (!text) { toast('사진에서 QR을 찾지 못했어요. 더 가까이, 밝게 찍어 주세요.'); return; }
-    onQrText.last = null;
     onQrText.warned = 0; // 사진은 고를 때마다 결과를 알린다
     onQrText(text);
   } catch {
@@ -1042,7 +1074,7 @@ $('qr-file').addEventListener('change', async (e) => {
 $('manual-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const st = {
-    name: $('m-name').value.trim() || `${clampDist(Number($('m-dist').value))}m 관측소`,
+    name: $('m-name').value.trim() || autoName(clampDist(Number($('m-dist').value))),
     distance: clampDist(Number($('m-dist').value)),
     peak: Number($('m-peak').value),
     duration: 0,
@@ -1053,22 +1085,28 @@ $('manual-form').addEventListener('submit', (e) => {
   addStation(st);
 });
 
-/** out 행을 빼고 back 행을 넣는다. 그사이 같은 이름으로 새로 온 결과는 새 것을 둔다. */
-function swapStations(out, back) {
-  store.change('stations', (l) => {
-    const kept = l.filter((s) => !out.some((o) => o.name === s.name && o.at === s.at));
-    return [...kept, ...back.filter((b) => !kept.some((s) => s.name === b.name))];
-  });
-  onQrText.last = null;
+/** 행을 빼고 넣는다. 그사이 표가 바뀌어 못 한 것이 있으면 그 까닭을 돌려준다. */
+function putBack(out, back, was) {
+  let left;
+  store.change('stations', (l) => { const r = swapStations(l, out, back, was); left = r.left; return r.list; });
   renderStations();
+  putBack.at = nowSec();
+  const done = back.length - left;
+  return left ? `${done > 0 ? `${done}곳만 되돌렸어요. 나머지는` : '그사이'} 표가 바뀌어 그대로 두었어요.` : '';
 }
-function removeStations(names, text) {
-  const gone = store.stations().filter((s) => names.includes(s.name));
-  swapStations(gone, []);
-  offer(text, () => swapStations([], gone));
+function removeStations(gone, text) {
+  const was = store.stations(), why = putBack(gone, []);
+  if (!why) offer(text, () => putBack([], gone, was));
+  return why;
 }
+$('st-csv').addEventListener('click', () => {
+  const list = store.stations();
+  if (!list.length) { toast('아직 모은 결과가 없어요.'); return; }
+  saveTable('관측결과', ['관측소', '거리(m)', '가장 큰 흔들림(m/s²)', '흔들린 시간(초)', '잰 시각', '받은 방법'],
+    list.map((s) => [s.name, s.distance, s.peak, s.manual ? '' : s.duration, stampText(s.at), s.manual ? '직접 적음' : 'QR']));
+});
 $('st-clear').addEventListener('click', () => {
-  const all = store.stations().map((s) => s.name);
+  const all = store.stations();
   if (!all.length || !confirm(`모은 관측 결과 ${all.length}곳을 모두 지울까요?`)) return;
   removeStations(all, `관측 결과 ${all.length}곳을 모두 지웠어요.`);
 });
@@ -1091,7 +1129,7 @@ function renderStations() {
     const del = document.createElement('button');
     del.textContent = '빼기';
     del.setAttribute('aria-label', `${s.name} 빼기`);
-    del.addEventListener('click', () => removeStations([s.name], `${s.name} 결과를 뺐어요.`));
+    del.addEventListener('click', () => removeStations([s], `${s.name} 결과를 뺐어요.`));
     td.append(del);
     tr.append(td);
     tbody.append(tr);

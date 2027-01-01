@@ -372,11 +372,28 @@ try:
             p2.evaluate(f"(d => {{ const f = document.getElementById('manual-form'); f.elements['m-name'].value = '1모둠'; f.elements['m-dist'].value = d; f.elements['m-peak'].value = 1; f.requestSubmit(); }})({dist})")
         both = p2.locator("#st-rows tr").count(); ask = p2.inner_text("#undo"); p2.click("#undo-btn")
         check("옮겨 가며 재면 두 자리를 다 두고, '앞 자리 빼기'로 하나만 남긴다", both == 2 and "앞 자리 빼기" in ask and "1모둠 · 4m" in p2.inner_text("#st-rows") and p2.locator("#st-rows tr").count() == 1, ask)
+        p2.evaluate("(f => { f.elements['m-name'].value = '=1+1'; f.elements['m-peak'].value = 2; f.requestSubmit(); f.elements['m-peak'].value = 3; f.requestSubmit(); })(document.getElementById('manual-form'))")
+        with p2.expect_download() as dl:
+            p2.click("#st-csv")
+        csv = open(dl.value.path(), encoding="utf-8", newline="").read()
+        check("관측 결과를 표로 저장한다(엑셀용 표시, 셈식은 글로)", csv.startswith("\ufeff관측소,") and "\r\n'=1+1,4,3,," in csv and "1모둠 · 4m,4,1,," in csv, dl.value.suggested_filename)
+        p2.evaluate("localStorage.setItem('dsm.stations.v1', '[]')"); p2.click("#undo-btn")
+        check("그사이 표가 바뀌어 소용없어진 되돌리기는 사실대로 말한다", "그대로 두었어요" in p2.inner_text("#toast") and not p2.is_visible("#st-table"), p2.inner_text("#toast"))
         pg.click("#tab-drum"); quake(pg); had = pg.evaluate("window.__dsm.state.stamps.length"); pg.click(".chip"); q = pg.locator("#quake-drop").bounding_box(); pg.locator("#quake-drop").dblclick(); pg.wait_for_timeout(1800)
         check("'이 지진은 빼기' 두 번 톡에 걷힌 자리의 드럼이 울리지 않는다", pg.evaluate("window.__dsm.state.stamps.length") <= had and pg.evaluate(f"document.elementFromPoint({q['x'] + q['width'] / 2}, {q['y'] + q['height'] / 2}).id") == "drum")
         pg.on("dialog", lambda d: d.accept()); pg.click("#tab-compare"); pg.click("#cards-clear"); quake(pg); pg.click("#undo-btn")
         nos = pg.evaluate("JSON.parse(localStorage.getItem('dsm.cards.v1')).map(c => c.no)")
         check("모두 지우고 새 지진이 온 뒤 되돌려도 번호가 겹치지 않는다", len(nos) > 5 and len(set(nos)) == len(nos), str(nos))
+        with pg.expect_download() as dl:
+            pg.click("#cards-csv")
+        csv = open(dl.value.path(), encoding="utf-8").read()
+        check("카드를 표로 저장한다", csv.startswith("\ufeff지진,방법") and csv.count("번째 지진") == len(nos), dl.value.suggested_filename)
+        pg.wait_for_timeout(800); pg.click("#cards-clear")
+        for page in (p2, pg):  # 되돌릴 수 있는 시간이 지난 것으로
+            page.evaluate("(m => { m.gone.at -= 20000; localStorage.setItem('dsm.me.v1', JSON.stringify(m)); })(JSON.parse(localStorage.getItem('dsm.me.v1')))")
+        quake(p2); quake(pg)
+        nos = pg.evaluate("JSON.parse(localStorage.getItem('dsm.cards.v1')).map(c => c.no)")
+        check("모두 지우고 되돌릴 수 없게 되면 두 창 모두 1번부터", nos == [1, 2], str(nos))
         pg.click("#tab-drum"); pg.emulate_media(media="print")
         check("드럼 탭을 인쇄하면 드럼과 숫자가 나온다", pg.is_visible("#drum") and pg.is_visible("#max-val") and not pg.is_visible("#pause-btn"))
         ctx.close()
@@ -416,6 +433,8 @@ try:
             overflow[tab] = pg.evaluate("document.documentElement.scrollWidth")
             if tab != "drum":
                 shot(pg, f"mobile-{tab}.png")
+        pg.evaluate("localStorage.setItem('dsm.stations.v1', JSON.stringify([{ name: '가나다라마바사아자차카타파하거너더러머버서어저처', distance: 4, peak: 1, duration: 1, at: 1 }]))")
+        pg.tap("#role-teacher"); overflow["긴 이름"] = pg.evaluate("document.documentElement.scrollWidth")
         for w, h in [(320, 568), (360, 740), (844, 390), (1024, 600), (1920, 1080)]:
             pg.set_viewport_size({"width": w, "height": h})
             for tab in ("drum", "compare", "overlay", "network"):

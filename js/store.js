@@ -121,31 +121,60 @@ export function evict(cards, max = MAX_CARDS) {
 
 const SAME_QUAKE = 8000; // 같은 지진을 잰 두 기기의 시각 차이(ms)
 
+const group = (s) => s.from ?? s.name; // 나눠 붙이기 전의 이름
+const sameSpot = (a, b) => group(a) === group(b) && a.distance === b.distance;
+const sameTake = (a, b) => a.at === b.at && a.peak === b.peak && a.duration === b.duration;
+const solid = (s) => s.duration > 0 || s.peak >= 0.1; // 흔들림이 거의 없던 것들은 값이 우연히 같을 수 있다
+/** 이름을 안 적어 거리로 만든 이름인지 */
+export const autoName = (distance) => `${distance}m 관측소`;
+const unnamed = (s) => group(s) === autoName(s.distance);
+
 /**
- * 관측소 결과 하나 받기. 이름이 같은 것끼리(from: 나눠 붙이기 전의 이름) 거리와 잰 시각(at)으로 가린다.
- * how: new 새로 받음 / again 같은 거리에서 다시 잰 값으로 바꿈 / also 거리가 달라 따로 받음 / fixed 같은 값의 거리만 고침
- *      apart 같은 때 다른 거리에서 잰 다른 기기라 이름을 나눔 / same 이미 받은 것 / old 더 나중 것이 있어 두었음 / full 더 못 받음
- * @returns { list, name, how, old } old 는 바뀐 행, also 에서는 앞서 잰 자리
+ * 관측소 결과 하나 받기. 이름이 같은 것끼리 거리와 잰 시각(at)으로 가린다. 같은 이름·같은 거리는 늘 한 줄이고, 나중에 잰 것이 남는다.
+ * how: new 새로 받음 / again 같은 거리에서 다시 잰 값으로 바꿈 / also 거리가 달라 따로 받음 / fixed 같은 값의 거리(나 이름)만 고침
+ *      join 거리를 고치니 이미 있던 줄과 같은 자리라 하나로 합침 / apart 같은 때 다른 거리에서 잰 다른 기기라 이름을 나눔
+ *      same 이미 받은 것 / old 더 나중 것이 있어 두었음 / full 더 못 받음
+ * @returns { list, name, how, old, row, out, added } row 는 남은 행, out 은 빠진 행들, added 는 넣은 행(되돌릴 때 쓴다). old 는 바뀐 행, also 에서는 앞서 잰 자리
  */
 export function upsertStation(stations, st) {
-  const group = stations.filter((s) => (s.from ?? s.name) === st.name).sort((a, b) => a.at - b.at);
-  const near = (s) => !st.manual && s.distance !== st.distance && Math.abs(st.at - s.at) < SAME_QUAKE;
-  const keep = (how, old) => ({ list: stations, name: old?.name ?? st.name, how, old });
-  const put = (how, old, out, kept) => {
-    const rest = stations.filter((s) => s !== out);
+  const mine = stations.filter((s) => group(s) === st.name).sort((a, b) => a.at - b.at);
+  const keep = (how, old, out = []) => ({ list: stations.filter((s) => !out.includes(s)), name: old?.name ?? st.name, how, old, row: old, out, added: [] });
+  const put = (how, old, out = [], kept) => {
+    const rest = stations.filter((s) => !out.includes(s));
     if (rest.length >= MAX_STATIONS) return keep('full');
     const named = (n) => rest.find((s) => s.name === n);
     const base = !named(st.name) || named(st.name).distance === st.distance ? st.name : `${st.name} · ${st.distance}m`;
     let name = kept || base;
     for (let k = 2; named(name); k++) name = `${base} (${k})`;
     const row = { ...st, name, ...(name !== st.name && { from: st.name }) };
-    return { list: [...rest, row].sort(LISTS.stations.sort), name, how, old };
+    return { list: [...rest, row].sort(LISTS.stations.sort), name, how, old, row, out, added: [row] };
   };
-  const twin = group.find((s) => s.at === st.at && s.peak === st.peak);
-  if (twin) return twin.distance === st.distance ? keep('same', twin) : put('fixed', twin, twin);
-  const here = group.filter((s) => s.distance === st.distance);
-  const newer = here.find((s) => s.at > st.at);
+  // 이름을 안 적으면 거리가 이름이라, 거리를 고치거나 이름을 적으면 이름이 달라진다
+  const twin = mine.find((s) => sameTake(s, st)) ?? stations.find((s) => solid(st) && sameTake(s, st) && (unnamed(s) || unnamed(st)));
+  if (twin && group(twin) !== st.name && !unnamed(twin)) return upsertStation(stations, { ...st, name: group(twin) }); // 적은 이름은 지킨다
+  if (twin && sameSpot(twin, st)) return keep('same', twin);
+  const here = mine.filter((s) => s.distance === st.distance), newer = here.findLast((s) => s.at > st.at);
+  const name = here.map((s) => s.name).sort((a, b) => a.length - b.length)[0];
+  if (twin) {
+    if (newer) return { ...keep('join', newer, [twin]), old: twin };
+    return put(here.length ? 'join' : 'fixed', twin, [twin, ...here], name);
+  }
   if (newer) return keep('old', newer);
-  if (here.length) return put('again', here[0], here[0], here[0].name);
-  return put(!group.length ? 'new' : group.some(near) ? 'apart' : 'also', group.findLast((s) => s.at < st.at));
+  if (here.length) return put('again', here.at(-1), here, name);
+  const near = !st.manual && mine.some((s) => Math.abs(st.at - s.at) < SAME_QUAKE);
+  return put(!mine.length ? 'new' : near ? 'apart' : 'also', mine.findLast((s) => s.at < st.at));
+}
+
+/**
+ * out 행을 빼고 back 행을 넣는다(빼기와 되돌리기). 뺄 것이 이미 없으면 표를 그대로 둔다.
+ * 그사이 같은 이름이나 같은 자리에 온 것, 같은 측정을 다시 읽은 것이 있으면 그것을 둔다. left 는 하지 못한 수.
+ * was: 뺄 때 함께 있던 행들(앞 판이 남긴 같은 자리 두 줄은 되돌릴 때도 두 줄이다)
+ */
+export function swapStations(stations, out, back, was = []) {
+  const then = (s) => was.some((o) => o.name === s.name && sameTake(o, s));
+  const gone = out.map((o) => stations.find((s) => s.name === o.name && s.distance === o.distance && sameTake(s, o)));
+  const rest = stations.filter((s) => !gone.includes(s));
+  const can = back.filter((b) => !rest.some((s) => s.name === b.name || (sameSpot(s, b) && !then(s)) || (solid(b) && sameTake(s, b))));
+  if (gone.includes(undefined) || (out.length && can.length < back.length)) return { list: stations, left: Math.max(1, back.length) };
+  return { list: [...rest, ...can].sort(LISTS.stations.sort), left: back.length - can.length };
 }

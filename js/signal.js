@@ -60,13 +60,19 @@ export class LiftWatch {
     this.slow = go(this.slow, this.q, 0.5);
     this.raw.push({ t, d: dist(g, this.ref) });
     while (this.raw[0].t < t - 0.6) this.raw.shift();
-    if (t - this.born < 1) this.ref = this.q; // 첫 1초는 놓인 자리를 익힌다
+    if (t - this.born < 1) { this.ref = this.q; this.calmAt = t; } // 첫 1초는 놓인 자리를 익힌다
     else if (this.held) {
       if (dist(this.q, this.slow) > 0.1) this.still = t;
       if (t - this.still > 1.5) { this.held = false; this.ref = this.q; } // 다시 내려놓고 1.5초 가만히 있었다
     } else {
       const d = dist(this.q, this.ref);
-      if (d > 0.8 && d > 0.28 * Math.max(...this.raw.map((r) => r.d))) { this.held = true; this.still = t; } else this.ref = go(this.ref, this.q, 4);
+      if (d < 0.15) { this.calmAt = t; this.offAt = 0; } else if (d > 0.8) this.offAt ||= t;
+      if (d > 0.8 && d > 0.28 * Math.max(...this.raw.map((r) => r.d))) {
+        this.held = true;
+        this.still = t;
+        // 손이 닿기 시작했을 만한 때: 벗어나기 시작한 때에서, 천천히 들수록 더 앞으로 가고 잡는 떨림 0.2초를 더 뺀다
+        this.from = this.calmAt - 0.65 * (this.offAt - this.calmAt) - 0.2;
+      } else this.ref = go(this.ref, this.q, 4);
     }
     return this.held;
   }
@@ -197,13 +203,14 @@ export class QuakeDetector {
     if (this.active && t >= a.check) { a.check = t + 1; this.unstick(t); }
   }
 
-  close() {
+  /** until: 그림도 여기까지만 쓴다(그 뒤는 기기를 든 떨림이다). */
+  close(until = Infinity) {
     const a = this.active;
     this.active = null;
     const duration = a.lastAbove - a.start;
     // 짧고 약한 것은 앞뒤 바닥과 함께 다시 본다: 그사이 바닥이 시끄러워진 것이면 지진이 아니다
     if (duration < 3 && a.peak <= calibrate([...this.floor, ...a.seen].map((s) => s.mag)).threshold) { this.floor.push(...a.seen); return; }
-    this.out.push({ start: a.start, end: a.lastAbove, duration, peak: Math.max(0, a.peak - this.noise.mean), peakAt: a.peakAt });
+    this.out.push({ start: a.start, end: a.lastAbove, duration, peak: Math.max(0, a.peak - this.noise.mean), peakAt: a.peakAt, until });
   }
 
   /** 끝나지 않는 떨림이 시끄러운 바닥인지 본다. */
@@ -233,15 +240,24 @@ export class QuakeDetector {
   /** 여기서 끊는다(표본이 끊겼거나 기록을 멈췄다). 하던 사건은 마지막으로 흔들린 때까지로 닫는다. */
   flush() { if (this.active) this.close(); this.run = []; }
   take() { return this.out.shift() ?? null; }
-  /** t 뒤는 없던 것으로 한다(기기를 들기 시작한 때). */
-  cut(t) {
+  /**
+   * 기기를 들었다: 들기 시작한 뒤는 없던 것으로 한다. sure 는 넉넉히 앞선 때, from 은 어림한 때(LiftWatch.from).
+   * sure 까지 0.3초 넘게 흔들렸으면 거기까지가 지진이다. 아니면 from 까지를 보되, 그 바로 뒤가 더 세면 손 떨림일 수 있어 버린다.
+   * 들기 전에 시작한 떨림을 버렸으면 true(지진이었을 수 있다).
+   */
+  cut(sure, from = sure) {
     const a = this.active;
-    if (!a) return;
-    a.seen = a.seen.filter((s) => s.t < t);
-    if (t - a.start < 0.3) { this.active = null; return; }
-    const top = a.seen.reduce((m, s) => (s.mag > m.mag ? s : m));
-    Object.assign(a, { peak: top.mag, peakAt: top.t, lastAbove: Math.min(a.lastAbove, t) });
-    this.close();
+    if (!a) return false;
+    const top = (l) => l.reduce((m, s) => (s.mag > m.mag ? s : m), { mag: 0 });
+    const early = Math.min(sure, from), clear = early - a.start >= 0.3, t = clear ? early : from;
+    const seen = a.seen.filter((s) => s.t < t), { mag, t: peakAt } = top(seen);
+    if (!clear && (t - a.start < 0.15 || mag < top(a.seen.filter((s) => s.t >= t && s.t < t + 0.2)).mag)) {
+      this.active = null;
+      return a.start < from + 0.2;
+    }
+    Object.assign(a, { seen, peak: mag, peakAt, lastAbove: Math.min(a.lastAbove, t) });
+    this.close(t);
+    return false;
   }
 
   /** 지금 진행 중인 사건(없으면 null) */

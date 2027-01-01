@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 // node에는 localStorage가 없다 → 처음에는 저장이 늘 실패하는 브라우저와 같다(메모리로 돌아야 함)
-const { store, upsertStation, evict, MAX_STATIONS } = await import('../js/store.js');
+const { store, upsertStation, swapStations, evict, MAX_STATIONS } = await import('../js/store.js');
 const card = (id, peak = 1, more = {}) => ({ id, no: 1, name: `${id} 지진`, peak, duration: 1, level: 4, at: Number(id.replace(/\D/g, '')) || 1, ...more });
 const ids = () => store.cards().map((c) => c.id);
 const add = (...cs) => store.change('cards', (l) => [...l, ...cs]);
@@ -84,9 +84,9 @@ test('잠근 값: 새로 고친 뒤에도 더 큰 지진을 기억하고, 깨진
   assert.deepEqual([back({ ...got, more: { ...got, peak: 2 } }), back({ ...got, more: { peak: '2' } }), back(got), back({ peak: 1 })], [[1, 2], [1, undefined], [1, undefined], [undefined, undefined]]);
 });
 
+const T = 1800000000000;
+const st = (name, distance, peak, sec, more) => ({ name, distance, peak, duration: 1, at: T + sec * 1000, ...more });
 test('관측소 받기: 이름이 같을 때', () => {
-  const T = 1800000000000;
-  const st = (name, distance, peak, sec, more) => ({ name, distance, peak, duration: 1, at: T + sec * 1000, ...more });
   let l = [];
   const take = (x) => { const r = upsertStation(l, x); l = r.list; return r.how; };
   const now = () => l.map((s) => `${s.name}=${s.distance}m ${s.peak}`);
@@ -106,4 +106,36 @@ test('관측소 받기: 이름이 같을 때', () => {
   assert.equal(upsertStation([st('3모둠', 4, 1, 60)], st('3모둠', 2, 1, 0)).old, undefined); // 늦게 온 옛 자리는 '앞 자리'를 빼자고 하지 않는다
   for (let i = 0; l.length < MAX_STATIONS; i++) take(st(`s${i}`, i, 1, i * 100));
   assert.deepEqual([take(st('더', 1, 1, 0)), l.length], ['full', MAX_STATIONS]);
+});
+
+test('관측소 받기: 이름을 안 적으면 거리가 이름이다. 거리만 고친 같은 측정은 한 줄로 본다', () => {
+  const go = (...xs) => { const r = xs.reduce((q, x) => upsertStation(q.list, x), { list: [] }); return [r.list.map((s) => `${s.name}=${s.distance}m ${s.peak}`), r.how]; };
+  const a = st('4m 관측소', 4, 0.5, 0), b = { ...a, name: '3모둠' };
+  assert.deepEqual(go(a, { ...a, name: '5m 관측소', distance: 5 }), [['5m 관측소=5m 0.5'], 'fixed']);
+  assert.deepEqual(go(a, b), [['3모둠=4m 0.5'], 'fixed']); // 이름을 나중에 적음
+  assert.deepEqual(go(b, { ...a, name: '5m 관측소', distance: 5 }), [['3모둠=5m 0.5'], 'fixed']); // 적은 이름은 지킨다
+  assert.deepEqual(go(b, { ...a, name: '4모둠', distance: 5 }), [['3모둠=4m 0.5', '4모둠=5m 0.5'], 'new']); // 사람이 적은 이름이 다르면 다른 기기
+  assert.deepEqual(go(a, st('5m 관측소', 5, 0.5, 3)), [['4m 관측소=4m 0.5', '5m 관측소=5m 0.5'], 'new']);
+  const still = { ...a, peak: 0.01, duration: 0 }; // 흔들림이 없던 두 기기는 값이 우연히 같다
+  assert.equal(go(still, { ...still, name: '5m 관측소', distance: 5 })[0].length, 2);
+});
+
+test('관측소 받기: 거리를 고쳐 이미 있는 자리가 되면 한 줄로 합치고, 되돌리기 하나로 처음대로', () => {
+  const first = st('3모둠', 2, 1, 0), later = st('3모둠', 4, 0.5, 60);
+  const before = upsertStation([first], later).list;
+  for (const [twin, distance] of [[first, 4], [later, 2]]) {
+    const r = upsertStation(before, { ...twin, distance });
+    assert.deepEqual([r.how, r.list.map((s) => [s.distance, s.peak])], ['join', [[distance, 0.5]]]); // 나중에 잰 값이 남는다
+    assert.deepEqual(swapStations(r.list, r.added, r.out), { list: before, left: 0 });
+  }
+  const old = [st('3모둠', 4, 1, 0), { ...st('3모둠 (2)', 4, 2, 5), from: '3모둠' }]; // 앞 판이 남긴 두 줄도 다시 읽으면 하나가 된다
+  assert.deepEqual(swapStations(swapStations(old, [old[1]], []).list, [], [old[1]], old), { list: old, left: 0 });
+  const r = upsertStation(old, st('3모둠', 4, 3, 90));
+  assert.deepEqual([r.list.map((s) => [s.name, s.peak]), swapStations(r.list, r.added, r.out).list], [[['3모둠', 3]], old]);
+});
+
+test('되돌리기: 그사이 바뀌어 할 수 없으면 표를 그대로 두고 그렇다고 한다', () => {
+  const a = st('3모둠', 4, 0.2, 0), b = st('3모둠', 4, 0.5, 60), c = st('3모둠', 4, 0.9, 120);
+  for (const [out, back] of [[[b], [a]], [[], [b]], [[], [{ ...b, name: '3모둠 · 4m', from: '3모둠' }]], [[b], []]]) assert.deepEqual(swapStations([c], out, back), { list: [c], left: 1 });
+  assert.equal(swapStations([c], [], [b, st('4모둠', 6, 1, 0)]).left, 1); // 한 곳만 되돌림
 });
