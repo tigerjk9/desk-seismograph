@@ -124,12 +124,12 @@ const SAME_QUAKE = 8000; // 같은 지진을 잰 두 기기의 시각 차이(ms)
 /**
  * 관측소 결과 하나 받기. 이름이 같은 것끼리(from: 나눠 붙이기 전의 이름) 거리와 잰 시각(at)으로 가린다.
  * how: new 새로 받음 / again 같은 거리에서 다시 잰 값으로 바꿈 / also 거리가 달라 따로 받음 / fixed 같은 값의 거리만 고침
- *      apart 같은 때 잰 다른 기기라 이름을 나눔 / same 이미 받은 것 / old 더 나중 것이 있어 두었음 / full 더 못 받음
+ *      apart 같은 때 다른 거리에서 잰 다른 기기라 이름을 나눔 / same 이미 받은 것 / old 더 나중 것이 있어 두었음 / full 더 못 받음
  * @returns { list, name, how, old } old 는 바뀐 행, also 에서는 앞서 잰 자리
  */
 export function upsertStation(stations, st) {
   const group = stations.filter((s) => (s.from ?? s.name) === st.name).sort((a, b) => a.at - b.at);
-  const near = (s) => !st.manual && Math.abs(st.at - s.at) < SAME_QUAKE;
+  const near = (s) => !st.manual && s.distance !== st.distance && Math.abs(st.at - s.at) < SAME_QUAKE;
   const keep = (how, old) => ({ list: stations, name: old?.name ?? st.name, how, old });
   const put = (how, old, out, kept) => {
     const rest = stations.filter((s) => s !== out);
@@ -143,7 +143,7 @@ export function upsertStation(stations, st) {
   };
   const twin = group.find((s) => s.at === st.at && s.peak === st.peak);
   if (twin) return twin.distance === st.distance ? keep('same', twin) : put('fixed', twin, twin);
-  const here = group.filter((s) => s.distance === st.distance && !near(s));
+  const here = group.filter((s) => s.distance === st.distance);
   const newer = here.find((s) => s.at > st.at);
   if (newer) return keep('old', newer);
   if (here.length) return put('again', here[0], here[0], here[0].name);

@@ -99,10 +99,9 @@ test('관측소 받기: 이름이 같을 때', () => {
   assert.equal(take(st('3모둠', 4, 0.7, 120)), 'again');
   assert.equal(take(st('3모둠', 4, 0.5, 60)), 'old'); // 옛 QR은 새 값을 덮지 않는다
   assert.equal(take(st('3모둠', 6, 0.2, 121)), 'apart'); // 같은 지진을 잰 다른 기기
-  assert.equal(take(st('3모둠', 4, 0.6, 122)), 'apart');
-  assert.deepEqual(now(), ['3모둠=2.5m 1', '3모둠 · 4m=4m 0.7', '3모둠 · 4m (2)=4m 0.6', '3모둠 · 6m=6m 0.2']);
-  assert.deepEqual([take(st('3모둠', 4, 0.9, 200)), take(st('3모둠', 4, 0.8, 202))], ['again', 'again']); // 두 기기가 다시 재면 앞의 두 행만 바뀐다
-  assert.deepEqual(now(), ['3모둠=2.5m 1', '3모둠 · 4m=4m 0.9', '3모둠 · 4m (2)=4m 0.8', '3모둠 · 6m=6m 0.2']);
+  assert.equal(take(st('3모둠', 4, 0.9, 122)), 'again'); // '이것으로 바꾸기' 한 QR을 곧바로 다시 읽어도 한 줄
+  assert.equal(take(st('3모둠', 4, 0.7, 120)), 'old'); // 바꾸기 전의 QR
+  assert.deepEqual(now(), ['3모둠=2.5m 1', '3모둠 · 4m=4m 0.9', '3모둠 · 6m=6m 0.2']);
   assert.equal(take(st('3모둠', 6, 0.1, 123, { manual: true })), 'again'); // 손으로 바로 고쳐 적은 것
   assert.equal(upsertStation([st('3모둠', 4, 1, 60)], st('3모둠', 2, 1, 0)).old, undefined); // 늦게 온 옛 자리는 '앞 자리'를 빼자고 하지 않는다
   for (let i = 0; l.length < MAX_STATIONS; i++) take(st(`s${i}`, i, 1, i * 100));

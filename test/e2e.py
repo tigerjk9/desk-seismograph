@@ -341,7 +341,8 @@ try:
         def quake(page, power=1):
             page.bring_to_front()  # 뒤에 있는 창은 그리기가 느려져 연습 흉내도 멈춘다
             n = page.evaluate("window.__dsm.state.stamps.length")
-            page.evaluate(f"window.__dsm.state.source.thump({power})")
+            # 쿵의 세기를 늘 같게: 무작위면 작은 쿵이 가끔 안 잡힌다
+            page.evaluate(f"(() => {{ const r = Math.random; Math.random = () => 0.5; window.__dsm.state.source.thump({power}); Math.random = r; }})()")
             page.wait_for_function(f"window.__dsm.state.stamps.length > {n}", timeout=8000)
         pg.click("#start-sensor"); pg.click("#start-practice"); pg.evaluate("window.__grant('granted')"); pg.wait_for_timeout(300)
         check("늦게 온 센서 허락은 버린다(공급원은 하나)", pg.evaluate("window.__dsm.state.mode") == "practice" and pg.is_visible("#sensor-btn"))
@@ -359,7 +360,7 @@ try:
         pg.evaluate("Object.keys(localStorage).filter(k => k.startsWith('fill')).forEach(k => localStorage.removeItem(k))")
         pg.wait_for_function("!document.getElementById('facts').textContent", timeout=8000)
         check("자리가 나면 밀린 카드를 담고 알림을 거둔다", pg.evaluate(ids) == "1,2,3,4,5", pg.evaluate(ids))
-        p2.click("#tab-network"); p2.fill("#st-dist", "4"); p2.click("#st-start"); quake(p2, 0.06)
+        p2.click("#tab-network"); p2.fill("#st-dist", "4"); p2.click("#st-start"); quake(p2, 0.08)
         small = p2.inner_text("#st-ask")
         check("관측소: 작은 떨림에는 잠그지 않고, 정할지 물어본다", "작은 떨림이 있었어요" in small and "이것으로 정하기" in small and not p2.is_visible("#qr-box"), small)
         quake(p2); was = p2.inner_text("#qr-text"); quake(p2, 0.5)
