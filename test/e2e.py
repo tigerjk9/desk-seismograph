@@ -40,6 +40,7 @@ def watch(pg, tag):
     pg.on("pageerror", lambda e: errors.append(f"[{tag}] pageerror: {e}"))
 
 def shot(pg, name):
+    pg.add_style_tag(content="img[src*=profile] { filter: brightness(0) opacity(.3); }")  # 인물 그림은 시험 그림에 남기지 않는다
     pg.screenshot(path=os.path.join(a.shots, name), full_page=False)
 
 FAKE_MOTION = """
@@ -60,7 +61,8 @@ FAKE_MOTION = """
 
 try:
     with sync_playwright() as p:
-        b = p.chromium.launch(executable_path="/opt/pw-browsers/chromium")
+        OFF = {"server": "http://127.0.0.1:9", "bypass": "localhost,127.0.0.1"}  # 바깥으로는 아무것도 나가지 않게
+        b = p.chromium.launch(executable_path="/opt/pw-browsers/chromium", proxy=OFF)
 
         # ---------- 1·2. 데스크톱 연습 모드 ----------
         ctx = b.new_context(viewport={"width": 1366, "height": 860}, locale="ko-KR", accept_downloads=True)
@@ -82,7 +84,7 @@ try:
         pg.wait_for_selector("#quake-panel", state="visible", timeout=4000)
         st = pg.evaluate("window.__dsm.state.stamps")
         check("쿵 → 지진 1건 기록", len(st) == 1, f"peak={st[0]['peak']:.3f} level={st[0]['level']} dur={st[0]['duration']:.2f}")
-        check("지진 순간 큰 도장·빈 드럼 안내 사라짐", pg.is_visible("#flash") and "규모 느낌" in pg.inner_text("#flash-level") and not pg.is_visible("#drum-empty"))
+        check("지진 순간 큰 도장·빈 드럼 안내 사라짐", pg.is_visible("#flash") and "흔들림" in pg.inner_text("#flash-level") and not pg.is_visible("#drum-empty"))
         pg.wait_for_timeout(300)
         shot(pg, "desktop-drum-quake.png")
         pg.evaluate("window.scrollTo(0, 0)"); pg.wait_for_timeout(200)
@@ -127,6 +129,7 @@ try:
             pg.wait_for_function(f"window.__dsm.state.stamps.length > {n0}", timeout=6000)
             pg.wait_for_selector("#quake-panel", state="visible")
             pg.fill("#quake-what", name)
+            pg.press("#quake-what", "Enter")  # 다 썼다고 알려야 다음 지진이 패널에 바로 온다
         pg.click("#tab-overlay")
         pg.wait_for_timeout(300)
         a_lbl = pg.eval_on_selector("#ov-a", "s => s.options[s.selectedIndex].text")
@@ -297,7 +300,7 @@ try:
         ctx.close()
 
         # ---------- 4-2. 웹캠이 남지 않는지(가짜 카메라) ----------
-        b2 = p.chromium.launch(executable_path="/opt/pw-browsers/chromium",
+        b2 = p.chromium.launch(executable_path="/opt/pw-browsers/chromium", proxy=OFF,
                                args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
         ctx = b2.new_context(viewport={"width": 1366, "height": 860}, locale="ko-KR")
         ctx.grant_permissions(["camera"], origin=URL.rstrip("/"))
@@ -327,6 +330,55 @@ try:
         t1 = pg.inner_text("#toast")
         pg.click("#tab-compare")
         check("저장이 막혀도 카드가 보이고 사실대로 알림", pg.locator(".card").count() == 1 and "사라져요" in t1, t1)
+        ctx.close()
+
+        # ---------- 4-4. 잃지 않기: 창 둘, 꽉 찬 저장소, 되돌리기, 두 번 누름, 이름 붙들기, 늦은 권한, 기기를 들기 ----------
+        ctx = b.new_context(viewport={"width": 1366, "height": 860}, locale="ko-KR")
+        ctx.add_init_script(FAKE_MOTION + "DeviceMotionEvent.requestPermission = () => new Promise(r => { window.__grant = r; });")
+        pg, p2 = ctx.new_page(), ctx.new_page(); watch(pg, "late"); watch(p2, "two")
+        pg.goto(URL + "?nosw"); p2.goto(URL + "?nosw&practice=1")
+        ids = "JSON.parse(localStorage.getItem('dsm.cards.v1') || '[]').map(c => c.no).sort().join()"
+        def quake(page, power=1):
+            page.bring_to_front()  # 뒤에 있는 창은 그리기가 느려져 연습 흉내도 멈춘다
+            n = page.evaluate("window.__dsm.state.stamps.length")
+            # 쿵의 세기를 늘 같게: 무작위면 작은 쿵이 가끔 안 잡힌다
+            page.evaluate(f"(() => {{ const r = Math.random; Math.random = () => 0.5; window.__dsm.state.source.thump({power}); Math.random = r; }})()")
+            page.wait_for_function(f"window.__dsm.state.stamps.length > {n}", timeout=8000)
+        pg.click("#start-sensor"); pg.click("#start-practice"); pg.evaluate("window.__grant('granted')"); pg.wait_for_timeout(300)
+        check("늦게 온 센서 허락은 버린다(공급원은 하나)", pg.evaluate("window.__dsm.state.mode") == "practice" and pg.is_visible("#sensor-btn"))
+        quake(pg); quake(p2); quake(pg)
+        check("창 둘이 번갈아 담아도 모두 남는다", pg.evaluate(ids) == "1,2,3" and p2.inner_text("#card-count") == "3", pg.evaluate(ids))
+        pg.type("#quake-what", "필통 "); quake(pg); pg.keyboard.type("던지기")
+        whats = "JSON.parse(localStorage.getItem('dsm.cards.v1')).map(c => c.guess ? '?' : c.what).join()"
+        check("글을 쓰는 사이 온 지진에 이름이 옮겨 붙지 않는다", pg.evaluate(whats) == ",,필통 던지기,?" and pg.is_visible("#quake-next"), pg.evaluate(whats))
+        pg.click("#tab-compare"); pg.locator(".card .del").first.dblclick()
+        left = pg.locator(".card").count(); pg.wait_for_timeout(800); pg.click("#undo-btn")
+        check("지우기 두 번 톡 → 한 장만, 되돌리면 그대로", left == 3 and pg.evaluate(ids) == "1,2,3,4", f"{left} → {pg.evaluate(ids)}")
+        pg.evaluate("(() => { let s = 'x'.repeat(1 << 20); while (s) try { localStorage.setItem('fill' + Math.random(), s); } catch { s = s.slice(s.length >> 1 || 1); if (s.length < 2) s = ''; } })()")
+        quake(pg)
+        check("저장 공간이 꽉 차면 화면에는 두고 눈에 남게 알린다", pg.locator(".card").count() == 5 and "꽉 찼어요" in pg.inner_text("#facts"))
+        pg.evaluate("Object.keys(localStorage).filter(k => k.startsWith('fill')).forEach(k => localStorage.removeItem(k))")
+        pg.wait_for_function("!document.getElementById('facts').textContent", timeout=8000)
+        check("자리가 나면 밀린 카드를 담고 알림을 거둔다", pg.evaluate(ids) == "1,2,3,4,5", pg.evaluate(ids))
+        p2.click("#tab-network"); p2.fill("#st-dist", "4"); p2.click("#st-start"); quake(p2, 0.08)
+        small = p2.inner_text("#st-ask")
+        check("관측소: 작은 떨림에는 잠그지 않고, 정할지 물어본다", "작은 떨림이 있었어요" in small and "이것으로 정하기" in small and not p2.is_visible("#qr-box"), small)
+        quake(p2); was = p2.inner_text("#qr-text"); quake(p2, 0.5)
+        check("관측소: 지진 하나에 값이 잠기고 QR이 저절로, 다음 떨림에도 그대로", p2.is_visible("#qr-box") and "4m" in was and p2.inner_text("#qr-text") == was and not p2.is_visible("#st-ask"), was)
+        quake(p2, 3); kept = p2.inner_text("#qr-text"); p2.reload(); p2.click("#tab-network")
+        more = p2.inner_text("#st-ask"); p2.click("#st-take")
+        check("더 큰 지진이 와도 값은 그대로, 새로 고쳐도 남는 단추를 누르면 QR이 바뀐다", kept == was and "더 큰 지진이 왔어요" in more and p2.inner_text("#qr-text") != was and not p2.is_visible("#st-ask"), more)
+        for dist in ("2", "4"):
+            p2.evaluate(f"(d => {{ const f = document.getElementById('manual-form'); f.elements['m-name'].value = '1모둠'; f.elements['m-dist'].value = d; f.elements['m-peak'].value = 1; f.requestSubmit(); }})({dist})")
+        both = p2.locator("#st-rows tr").count(); ask = p2.inner_text("#undo"); p2.click("#undo-btn")
+        check("옮겨 가며 재면 두 자리를 다 두고, '앞 자리 빼기'로 하나만 남긴다", both == 2 and "앞 자리 빼기" in ask and "1모둠 · 4m" in p2.inner_text("#st-rows") and p2.locator("#st-rows tr").count() == 1, ask)
+        pg.click("#tab-drum"); quake(pg); had = pg.evaluate("window.__dsm.state.stamps.length"); pg.click(".chip"); q = pg.locator("#quake-drop").bounding_box(); pg.locator("#quake-drop").dblclick(); pg.wait_for_timeout(1800)
+        check("'이 지진은 빼기' 두 번 톡에 걷힌 자리의 드럼이 울리지 않는다", pg.evaluate("window.__dsm.state.stamps.length") <= had and pg.evaluate(f"document.elementFromPoint({q['x'] + q['width'] / 2}, {q['y'] + q['height'] / 2}).id") == "drum")
+        pg.on("dialog", lambda d: d.accept()); pg.click("#tab-compare"); pg.click("#cards-clear"); quake(pg); pg.click("#undo-btn")
+        nos = pg.evaluate("JSON.parse(localStorage.getItem('dsm.cards.v1')).map(c => c.no)")
+        check("모두 지우고 새 지진이 온 뒤 되돌려도 번호가 겹치지 않는다", len(nos) > 5 and len(set(nos)) == len(nos), str(nos))
+        pg.click("#tab-drum"); pg.emulate_media(media="print")
+        check("드럼 탭을 인쇄하면 드럼과 숫자가 나온다", pg.is_visible("#drum") and pg.is_visible("#max-val") and not pg.is_visible("#pause-btn"))
         ctx.close()
 
         # ---------- 5. 모바일 390px ----------
@@ -364,7 +416,16 @@ try:
             overflow[tab] = pg.evaluate("document.documentElement.scrollWidth")
             if tab != "drum":
                 shot(pg, f"mobile-{tab}.png")
-        check("모바일 390px 가로 넘침 없음(네 화면)", all(v <= 390 for v in overflow.values()), json.dumps(overflow))
+        for w, h in [(320, 568), (360, 740), (844, 390), (1024, 600), (1920, 1080)]:
+            pg.set_viewport_size({"width": w, "height": h})
+            for tab in ("drum", "compare", "overlay", "network"):
+                pg.evaluate(f"document.getElementById('tab-{tab}').click()")
+                overflow[f"{w} {tab}"] = pg.evaluate("document.documentElement.scrollWidth") - w + 390
+            if w == 320:
+                pg.evaluate("document.getElementById('tab-drum').click()")
+                gap = pg.evaluate("(z => z.getBoundingClientRect().left - z.previousElementSibling.getBoundingClientRect().right)(document.getElementById('max-zero'))")
+        check("320px 에서 '0으로' 단추가 단위에 닿지 않는다", gap >= 12, f"{gap:.0f}px")
+        check("가로 넘침 없음(여섯 크기, 네 화면)", all(v <= 390 for v in overflow.values()), json.dumps(overflow))
         ctx.close()
 
         # ---------- 6. 서비스 워커·오프라인 ----------

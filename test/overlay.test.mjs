@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { josa, sampleTrace, traceDt, peakIndex, alignShift, shakeTotal, compareSentence, defaultPair, cardLabel, TRACE_DT } from '../js/overlay.js';
+import { josa, sampleTrace, traceDt, peakIndex, alignShift, shakeTotal, compareSentence, defaultPair, cardLabel, traceStep, groupStats, pairWarning, TRACE_DT } from '../js/overlay.js';
 
 test('구간을 0.02초 칸으로 묶고 칸마다 부호 있는 가장 큰 값', () => {
   const ts = [], vs = [];
@@ -11,8 +11,21 @@ test('구간을 0.02초 칸으로 묶고 칸마다 부호 있는 가장 큰 값'
   assert.equal(peakIndex(tr), Math.floor(0.5 / TRACE_DT));
 });
 
-test('너무 긴 구간은 30초에서 자른다', () => {
-  assert.equal(sampleTrace([0], [1], 0, 100).length, 1500);
+test('긴 지진은 자르지 않고 칸을 넓혀 전체를 담는다', () => {
+  const dt = traceStep(100), tr = sampleTrace([0, 90], [1, 5], 0, 100, dt);
+  assert.ok(tr.length <= 1500 && tr.length * dt > 99 && tr.includes(5), `${tr.length}칸 × ${dt}초`);
+});
+
+test('20Hz 기기도 빗살 없이 잇고, 끊긴 곳은 비워 둔다', () => {
+  const ts = Array.from({ length: 21 }, (_, i) => i / 20).filter((t) => t < 0.3 || t > 0.7);
+  const tr = sampleTrace(ts, ts.map(() => 1), 0, 1);
+  assert.ok(tr.slice(0, 12).every(Boolean) && tr.slice(18, 30).every((v) => v === 0) && tr.slice(38, 47).every(Boolean), tr.join());
+});
+
+test('이어받기만 한 이름은 묶음에 넣지 않고, 옛 카드와 겹치면 알린다', () => {
+  const c = (id, more) => ({ id, no: 1, name: id, what: '책 떨어뜨리기', place: '책상 위', peak: 1, duration: 1, at: 1, dt: 0.02, axes: 3, trace: [0, 1], ...more });
+  assert.deepEqual(groupStats([c('a'), c('b'), c('c', { peak: 0.1, guess: true })]).map((g) => [g.n, g.mean]), [[2, 1]]);
+  assert.match(pairWarning(c('a'), c('b', { axes: undefined, place: '바닥' })), /예전/);
 });
 
 test('옛 카드(dt 없음)는 길이로 dt를 어림', () => {
