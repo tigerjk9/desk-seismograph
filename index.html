@@ -58,8 +58,7 @@
         <h2 id="quake-title"><span id="quake-no"></span> <span class="stamp-mini" id="quake-feel"></span></h2>
         <p class="facts" id="quake-facts"></p>
         <button type="button" id="quake-next" hidden></button>
-        <label class="place-row">기기 자리
-          <select id="card-place"></select></label>
+        <label class="place-row">기기 자리 <select id="card-place"></select></label>
         <fieldset class="chips" id="quake-chips">
           <legend>무엇을 했나요?</legend>
         </fieldset>
@@ -216,6 +215,7 @@
             <span class="st-live" id="st-live">측정 전</span>
           </div>
           <div class="row"><button id="st-qr">결과 QR 띄우기</button></div>
+          <p class="ov-warn" id="st-ask" hidden><span id="st-ask-text" role="status"></span> <button id="st-take"></button></p>
           <div class="qr-box" id="qr-box" hidden>
             <canvas id="qr" width="10" height="10" aria-label="관측소 결과 QR"></canvas>
             <p class="mono" id="qr-text"></p>

@@ -78,6 +78,12 @@ test('카드가 넘치면 이름 없고 작은 것부터 뺀다', () => {
   assert.equal(evict(named, 3).list.length, 5); // 이름 붙인 것뿐이면 아무것도 빼지 않는다
 });
 
+test('잠근 값: 새로 고친 뒤에도 더 큰 지진을 기억하고, 깨진 것은 버린다', () => {
+  const got = { peak: 1, duration: 1, at: 5 };
+  const back = (l) => { fakeDisk(); store.saveLock(l); return [store.lock()?.peak, store.lock()?.more?.peak]; };
+  assert.deepEqual([back({ ...got, more: { ...got, peak: 2 } }), back({ ...got, more: { peak: '2' } }), back(got), back({ peak: 1 })], [[1, 2], [1, undefined], [1, undefined], [undefined, undefined]]);
+});
+
 test('관측소 받기: 이름이 같을 때', () => {
   const T = 1800000000000;
   const st = (name, distance, peak, sec, more) => ({ name, distance, peak, duration: 1, at: T + sec * 1000, ...more });
@@ -87,15 +93,18 @@ test('관측소 받기: 이름이 같을 때', () => {
   assert.equal(take(st('3모둠', 2, 1, 0)), 'new');
   assert.equal(take(st('3모둠', 2, 1, 0)), 'same');
   assert.equal(take(st('3모둠', 2.5, 1, 0)), 'fixed'); // 같은 측정의 거리만 고침
-  assert.equal(take(st('3모둠', 4, 0.5, 60)), 'moved');
-  assert.deepEqual(now(), ['3모둠=4m 0.5']);
-  assert.equal(take(st('3모둠', 2.5, 1, 0)), 'old'); // 옛 QR은 새 값을 덮지 않는다
+  assert.equal(take(st('3모둠', 4, 0.5, 60)), 'also'); // 옮겨 가며 재면 둘 다 둔다
+  assert.deepEqual(now(), ['3모둠=2.5m 1', '3모둠 · 4m=4m 0.5']);
+  assert.equal(take(st('3모둠', 4, 0.5, 60)), 'same');
   assert.equal(take(st('3모둠', 4, 0.7, 120)), 'again');
+  assert.equal(take(st('3모둠', 4, 0.5, 60)), 'old'); // 옛 QR은 새 값을 덮지 않는다
   assert.equal(take(st('3모둠', 6, 0.2, 121)), 'apart'); // 같은 지진을 잰 다른 기기
-  assert.equal(take(st('3모둠', 6, 0.2, 121)), 'same');
   assert.equal(take(st('3모둠', 4, 0.6, 122)), 'apart');
-  assert.deepEqual(now(), ['3모둠=4m 0.7', '3모둠 (2)=4m 0.6', '3모둠 · 6m=6m 0.2']);
-  assert.equal(take(st('3모둠', 8, 0.1, 123, { manual: true })), 'moved'); // 손으로 바로 고쳐 적은 것
+  assert.deepEqual(now(), ['3모둠=2.5m 1', '3모둠 · 4m=4m 0.7', '3모둠 · 4m (2)=4m 0.6', '3모둠 · 6m=6m 0.2']);
+  assert.deepEqual([take(st('3모둠', 4, 0.9, 200)), take(st('3모둠', 4, 0.8, 202))], ['again', 'again']); // 두 기기가 다시 재면 앞의 두 행만 바뀐다
+  assert.deepEqual(now(), ['3모둠=2.5m 1', '3모둠 · 4m=4m 0.9', '3모둠 · 4m (2)=4m 0.8', '3모둠 · 6m=6m 0.2']);
+  assert.equal(take(st('3모둠', 6, 0.1, 123, { manual: true })), 'again'); // 손으로 바로 고쳐 적은 것
+  assert.equal(upsertStation([st('3모둠', 4, 1, 60)], st('3모둠', 2, 1, 0)).old, undefined); // 늦게 온 옛 자리는 '앞 자리'를 빼자고 하지 않는다
   for (let i = 0; l.length < MAX_STATIONS; i++) take(st(`s${i}`, i, 1, i * 100));
   assert.deepEqual([take(st('더', 1, 1, 0)), l.length], ['full', MAX_STATIONS]);
 });

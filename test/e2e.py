@@ -338,10 +338,10 @@ try:
         pg, p2 = ctx.new_page(), ctx.new_page(); watch(pg, "late"); watch(p2, "two")
         pg.goto(URL + "?nosw"); p2.goto(URL + "?nosw&practice=1")
         ids = "JSON.parse(localStorage.getItem('dsm.cards.v1') || '[]').map(c => c.no).sort().join()"
-        def quake(page):
+        def quake(page, power=1):
             page.bring_to_front()  # 뒤에 있는 창은 그리기가 느려져 연습 흉내도 멈춘다
             n = page.evaluate("window.__dsm.state.stamps.length")
-            page.evaluate("window.__dsm.state.source.thump(1)")
+            page.evaluate(f"window.__dsm.state.source.thump({power})")
             page.wait_for_function(f"window.__dsm.state.stamps.length > {n}", timeout=8000)
         pg.click("#start-sensor"); pg.click("#start-practice"); pg.evaluate("window.__grant('granted')"); pg.wait_for_timeout(300)
         check("늦게 온 센서 허락은 버린다(공급원은 하나)", pg.evaluate("window.__dsm.state.mode") == "practice" and pg.is_visible("#sensor-btn"))
@@ -359,11 +359,25 @@ try:
         pg.evaluate("Object.keys(localStorage).filter(k => k.startsWith('fill')).forEach(k => localStorage.removeItem(k))")
         pg.wait_for_function("!document.getElementById('facts').textContent", timeout=8000)
         check("자리가 나면 밀린 카드를 담고 알림을 거둔다", pg.evaluate(ids) == "1,2,3,4,5", pg.evaluate(ids))
-        p2.click("#tab-network"); p2.fill("#st-dist", "4"); p2.click("#st-start"); quake(p2)
-        was = p2.inner_text("#qr-text"); quake(p2)
-        check("관측소: 지진 하나에 값이 잠기고 QR이 저절로, 다음 떨림에도 그대로", p2.is_visible("#qr-box") and "4m" in was and p2.inner_text("#qr-text") == was, was)
+        p2.click("#tab-network"); p2.fill("#st-dist", "4"); p2.click("#st-start"); quake(p2, 0.06)
+        small = p2.inner_text("#st-ask")
+        check("관측소: 작은 떨림에는 잠그지 않고, 정할지 물어본다", "작은 떨림이 있었어요" in small and "이것으로 정하기" in small and not p2.is_visible("#qr-box"), small)
+        quake(p2); was = p2.inner_text("#qr-text"); quake(p2, 0.5)
+        check("관측소: 지진 하나에 값이 잠기고 QR이 저절로, 다음 떨림에도 그대로", p2.is_visible("#qr-box") and "4m" in was and p2.inner_text("#qr-text") == was and not p2.is_visible("#st-ask"), was)
+        quake(p2, 3); kept = p2.inner_text("#qr-text"); p2.reload(); p2.click("#tab-network")
+        more = p2.inner_text("#st-ask"); p2.click("#st-take")
+        check("더 큰 지진이 와도 값은 그대로, 새로 고쳐도 남는 단추를 누르면 QR이 바뀐다", kept == was and "더 큰 지진이 왔어요" in more and p2.inner_text("#qr-text") != was and not p2.is_visible("#st-ask"), more)
+        for dist in ("2", "4"):
+            p2.evaluate(f"(d => {{ const f = document.getElementById('manual-form'); f.elements['m-name'].value = '1모둠'; f.elements['m-dist'].value = d; f.elements['m-peak'].value = 1; f.requestSubmit(); }})({dist})")
+        both = p2.locator("#st-rows tr").count(); ask = p2.inner_text("#undo"); p2.click("#undo-btn")
+        check("옮겨 가며 재면 두 자리를 다 두고, '앞 자리 빼기'로 하나만 남긴다", both == 2 and "앞 자리 빼기" in ask and "1모둠 · 4m" in p2.inner_text("#st-rows") and p2.locator("#st-rows tr").count() == 1, ask)
         pg.click("#tab-drum"); quake(pg); had = pg.evaluate("window.__dsm.state.stamps.length"); pg.click(".chip"); q = pg.locator("#quake-drop").bounding_box(); pg.locator("#quake-drop").dblclick(); pg.wait_for_timeout(1800)
         check("'이 지진은 빼기' 두 번 톡에 걷힌 자리의 드럼이 울리지 않는다", pg.evaluate("window.__dsm.state.stamps.length") <= had and pg.evaluate(f"document.elementFromPoint({q['x'] + q['width'] / 2}, {q['y'] + q['height'] / 2}).id") == "drum")
+        pg.on("dialog", lambda d: d.accept()); pg.click("#tab-compare"); pg.click("#cards-clear"); quake(pg); pg.click("#undo-btn")
+        nos = pg.evaluate("JSON.parse(localStorage.getItem('dsm.cards.v1')).map(c => c.no)")
+        check("모두 지우고 새 지진이 온 뒤 되돌려도 번호가 겹치지 않는다", len(nos) > 5 and len(set(nos)) == len(nos), str(nos))
+        pg.click("#tab-drum"); pg.emulate_media(media="print")
+        check("드럼 탭을 인쇄하면 드럼과 숫자가 나온다", pg.is_visible("#drum") and pg.is_visible("#max-val") and not pg.is_visible("#pause-btn"))
         ctx.close()
 
         # ---------- 5. 모바일 390px ----------
@@ -406,6 +420,10 @@ try:
             for tab in ("drum", "compare", "overlay", "network"):
                 pg.evaluate(f"document.getElementById('tab-{tab}').click()")
                 overflow[f"{w} {tab}"] = pg.evaluate("document.documentElement.scrollWidth") - w + 390
+            if w == 320:
+                pg.evaluate("document.getElementById('tab-drum').click()")
+                gap = pg.evaluate("(z => z.getBoundingClientRect().left - z.previousElementSibling.getBoundingClientRect().right)(document.getElementById('max-zero'))")
+        check("320px 에서 '0으로' 단추가 단위에 닿지 않는다", gap >= 12, f"{gap:.0f}px")
         check("가로 넘침 없음(여섯 크기, 네 화면)", all(v <= 390 for v in overflow.values()), json.dumps(overflow))
         ctx.close()
 

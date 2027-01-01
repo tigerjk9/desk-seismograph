@@ -30,8 +30,11 @@ export class DeviceSource {
   start() { window.addEventListener('devicemotion', this.handler); }
   stop() { window.removeEventListener('devicemotion', this.handler); }
 
-  /** 센서가 값을 내는 한 칸의 크기(잘게 내면 0). 안드로이드 크롬은 0.1 m/s² 로 반올림해 준다. */
-  get step() { return this.fine >= 0.05 && this.fine < 1 ? this.fine : 0; }
+  /**
+   * 센서가 값을 내는 한 칸의 크기(잘게 내면 0). 안드로이드 크롬은 0.1 m/s² 로 반올림해 준다.
+   * 가만히 있던 기기의 첫 변화가 센 쿵이면 그것이 한 칸처럼 보이므로 0.1 까지만 친다.
+   */
+  get step() { return this.fine >= 0.05 && this.fine < Infinity ? Math.min(this.fine, 0.1) : 0; }
 
   handle(e) {
     const t = nowSec();

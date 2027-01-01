@@ -5,7 +5,7 @@
 //   넘어간다. 켜 둔 채 재는 앱이라, 열려 있는 화면을 다시 열지 않는다.
 // VERSION은 담는 파일들의 지문이다. 파일을 고치면 test/sw.test.mjs가 새 값을 알려 준다.
 // 모든 경로는 상대 경로(GitHub Pages 하위 경로에서도 동작).
-const VERSION = 'dsm-1fc413821c';
+const VERSION = 'dsm-f2b7ba1b75';
 const SHELL = [
   './index.html',
   './style.css',

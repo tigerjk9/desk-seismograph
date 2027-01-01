@@ -85,7 +85,7 @@ main { padding: 1rem; max-width: 1400px; margin: 0 auto; }
   color: #4a3b2a; background: #f3ead3e6; padding: .5rem 1rem; border-radius: 12px; font-size: 1.1rem; font-weight: 600;
   text-align: center; pointer-events: none;
 }
-/* 지진 순간: 떨림을 가리지 않게 드럼 위쪽 띠 안에 큰 도장 */
+/* 지진 순간: 드럼 위에 큰 도장 */
 .flash {
   position: absolute; left: 50%; top: .3rem; transform: translateX(-50%) rotate(-1.5deg); pointer-events: none;
   display: flex; align-items: center; gap: .7rem; white-space: nowrap;
@@ -98,7 +98,7 @@ main { padding: 1rem; max-width: 1400px; margin: 0 auto; }
 
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .7rem; margin: .8rem 0; }
 .toolbar label { display: inline-flex; align-items: center; gap: .4rem; }
-.toolbar .practice { display: flex; gap: .5rem; flex-wrap: wrap; margin-right: auto; }
+.practice { display: flex; gap: .5rem; flex-wrap: wrap; margin-right: auto; }
 .rewind output { min-width: 5.5em; }
 
 .quake-card {
@@ -195,7 +195,7 @@ summary { cursor: pointer; color: var(--muted); padding: .5rem 0; min-height: 44
   .tabs button { padding: .4em .8em; flex: 1 1 auto; }
   .status .icon-btn { padding: .3em .7em; }
   .readouts { grid-template-columns: 1fr 1fr; gap: .5rem; }
-  #max-zero { padding: .2em .6em; }
+  #max-zero { padding: .2em .3em; }
   .readout.wide { grid-column: 1 / -1; }
   .readout .v { font-size: 1.35rem; }
   .readout.wide .v { font-size: 1rem; }
@@ -216,14 +216,15 @@ summary { cursor: pointer; color: var(--muted); padding: .5rem 0; min-height: 44
   .readouts { margin-bottom: .4rem; grid-template-columns: 1fr 1.3fr 1.5fr; gap: .8rem; }
   .readout .k, .readout.wide .u { width: auto; }
   .readout .v, .readout.wide .v { font-size: 1.1rem; }
-  .readout.wide .u { font-size: .8rem; }
   #max-zero { margin-top: 0; }
   #drum { height: calc(100vh - 8.4rem); min-height: 180px; }
 }
 @media print {
-  .top, .toolbar, .overlay, .notes, .facts-bar, .quake-card, .rules, .steps, .real, .station, .foot, #view-drum, button, .file-btn, summary { display: none !important; }
+  .top, .toolbar, .overlay, .notes, .facts-bar, .quake-card, .rules, .steps, .real, .station, .foot, .feel-help, .wake, .flash, button, .file-btn, summary { display: none !important; }
   :root { --bg: #fff; --bg-2: #fff; --text: #000; --muted: #333; --line: #888; --accent: #000; font-size: 12pt; }
   .card { -webkit-mask: none; mask: none; border: 1px solid #888; break-inside: avoid; }
+  .drum-row.with-panel { display: block; }
+  #drum { height: auto; } /* 그려 둔 그림의 비율대로 */
 }
 .row .file-btn { flex: 0 1 auto; flex-direction: row; }
 .note.wake { color: var(--accent); }

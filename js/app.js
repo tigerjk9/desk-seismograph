@@ -27,7 +27,8 @@ const state = {
   next: null, // 글을 쓰는 사이 온 지진 카드 id(패널은 앞 지진을 붙들고 있다)
   typedAt: -Infinity,
   lastWhat: '', lastWhatAt: 0, // 같은 방법으로 여러 번 재므로 3분 안의 다음 카드에는 앞에 고른 방법을 붙인다
-  station: null, // { phase: 'wait', from, max, seen } 지진을 기다리는 중 또는 { phase: 'done', peak, duration, at } 잠근 값
+  station: null, // { phase: 'wait', from, max, seen, small } 지진을 기다리는 중(small 잠그지 않은 작은 떨림) 또는 { phase: 'done', peak, duration, at, more } 잠근 값(more 그 뒤의 더 큰 지진)
+  topNo: 0, // 지금까지 본 가장 큰 카드 번호. 모두 지웠다가 되돌려도 번호가 겹치지 않게 한다
   late: [], // 센서 표본은 0.25초 묵혔다가 본다(터치 신호는 손 떨림보다 늦게 올 수 있다)
   touches: [], // 센서 모드에서 사람이 기기를 만진 시각(초)
   lifts: [], // 기기를 든 동안 { from, to }
@@ -337,12 +338,14 @@ function watchSensor(t) {
   const lost = state.mode === 'sensor' && live && age > 2;
   if (state.mode) $('mode-badge').textContent = lost ? '센서 값 없음' : state.mode === 'sensor' ? '센서로 기록 중' : '연습 모드(흉내)';
   fact('lost', lost ? '센서 값이 들어오지 않아 기록이 멈췄어요. 화면을 껐다 켜거나 이 창을 다시 열어 주세요.' : '');
-  const th = detector.high;
+  const th = detector.high, coarse = detector.step > 0;
   const old = facts.has('floor') ? watchSensor.said : 0;
-  if (state.mode !== 'sensor' || th < 0.1) fact('floor');
-  else if (th > 0.14 && Math.abs(th - old) > 0.05) {
+  const upTo = (x) => `${(Math.ceil(x * 20) / 20).toFixed(2)} m/s²보다`;
+  if (state.mode !== 'sensor' || (!coarse && th < 0.1)) fact('floor');
+  else if (live && (coarse || th > 0.14) && Math.abs(th - old) > 0.05) {
     watchSensor.said = th;
-    fact('floor', `바닥이 시끄러워요. 지금은 ${(Math.ceil(th * 20) / 20).toFixed(2)} m/s²보다 큰 지진만 잡혀요.`);
+    fact('floor', coarse && th < 0.3 ? `이 기기는 움직임을 0.1 단위로만 알려 줘요. ${upTo(th + 0.05)} 작은 지진은 잡지 못할 때가 있어요.`
+      : `바닥이 시끄러워요. 지금은 ${upTo(th)} 큰 지진만 잡혀요.`);
   }
 }
 
@@ -366,7 +369,7 @@ function onQuake(ev) {
   };
   let out = [];
   store.change('cards', (cards) => {
-    card.no = cards.reduce((m, c) => Math.max(m, Number(c.no) || 0), 0) + 1;
+    card.no = topNo(cards) + 1;
     card.name = `${card.no}번째 지진`;
     const r = evict([...cards, card]);
     out = r.out;
@@ -375,7 +378,7 @@ function onQuake(ev) {
   if (out.length) toast(`카드가 ${MAX_CARDS}장을 넘어 이름 없는 작은 카드 ${out.length}장을 뺐어요.`, 4200);
   state.sessionMax = Math.max(state.sessionMax, ev.peak);
   state.stamps.push({ ...ev, level: fe.level, label: fe.label, cardId: card.id });
-  if (state.station?.phase === 'wait' && ev.start >= state.station.from) lockStation(card.peak, card.duration, card.at);
+  stationQuake({ peak: card.peak, duration: card.duration, at: card.at }, ev);
   $('drum-empty').hidden = true;
   $('last-val').textContent = `흔들림 ${fe.level}단계`;
   $('last-sub').textContent = `${f2(ev.peak)} m/s² · ${ev.duration.toFixed(1)}초`;
@@ -392,6 +395,7 @@ function onQuake(ev) {
   syncCards();
 }
 
+const topNo = (cards) => (state.topNo = cards.reduce((m, c) => Math.max(m, Number(c.no) || 0), state.topNo));
 const cardBy = (id) => store.cards().find((c) => c.id === id);
 /** '방금 지진' 패널을 이 카드로 채운다. */
 function showQuake(id) {
@@ -403,7 +407,7 @@ function showQuake(id) {
   if (!c) return;
   $('quake-no').textContent = c.name;
   $('quake-feel').textContent = `흔들림 ${c.level}단계`;
-  $('quake-facts').textContent = `${c.duration.toFixed(1)}초 동안, 가장 세게 ${f2(c.peak)} m/s²로 흔들렸어요.`;
+  $('quake-facts').textContent = `${c.duration < 0.05 ? '아주 짧게' : `${c.duration.toFixed(1)}초 동안`}, 가장 세게 ${f2(c.peak)} m/s²로 흔들렸어요.`;
   $('card-place').value = c.place;
   if (document.activeElement === $('quake-what')) $('quake-what').blur();
   syncWhat(c);
@@ -432,6 +436,7 @@ function flash(fe) {
 /** 도장·패널·숫자·보이는 화면을 저장소의 카드에 맞춘다(다른 창에서 지웠거나 이름을 바꾼 것도). */
 function syncCards() {
   const cards = new Map(store.cards().map((c) => [c.id, c]));
+  topNo([...cards.values()]);
   state.stamps = state.stamps.filter((s) => cards.has(s.cardId));
   for (const s of state.stamps) { const c = cards.get(s.cardId); s.name = sureWhat(c) || c.name; }
   if (state.current && !cards.has(state.current)) showQuake(state.next);
@@ -875,7 +880,8 @@ for (const id of ['st-name', 'st-dist']) {
   $(id).addEventListener('change', () => { store.saveMe({ name: $('st-name').value.trim(), distance: readDist(), set: true }); showQR(); });
 }
 
-// 관측소 한 번 재기: 기다리다가 지진 하나가 끝나면 그 값으로 잠근다. 그 뒤에는 들고 가도, 다른 떨림이 와도 안 바뀐다.
+// 관측소 한 번 재기: 기다리다가 지진 하나가 끝나면 그 값으로 잠근다. 그 뒤에는 들고 가도, 다른 떨림이 와도 저절로는 안 바뀐다.
+// 1단계 이하의 작은 떨림(발소리일 수도, 먼 자리의 진짜 지진일 수도 있다)과 잠근 뒤의 더 큰 지진은 알리고 사람이 고르게 한다.
 function paintStation() {
   const s = state.station;
   $('st-start').textContent = !s ? '측정 시작' : s.phase === 'wait' ? '처음부터 다시 재기' : '한 번 더 재기';
@@ -883,6 +889,20 @@ function paintStation() {
   $('st-live').textContent = !s ? '측정 전'
     : s.phase === 'wait' ? (state.paused ? '기록을 멈춰서 재지 않고 있어요' : `지진을 기다려요 · ${Math.floor(nowSec() - s.from)}초째 · 지금까지 ${f2(waitMax(s))} m/s²`)
       : `잰 값 ${f2(s.peak)} m/s² (${whenText(s.at)})${readDist() === null ? '. 거리를 적으면 QR이 떠요' : ''}`;
+  const more = s?.phase === 'done' && s.more, ask = more || s?.small;
+  $('st-ask').hidden = !ask;
+  const text = !ask ? '' : more ? `${more.moved ? '기기를 든 뒤에 더 큰 떨림이 있었어요' : '더 큰 지진이 왔어요'}(${f2(more.peak)}).` : `작은 떨림이 있었어요(${f2(ask.peak)}). 지진을 더 기다려요.`;
+  if ($('st-ask-text').textContent !== text) $('st-ask-text').textContent = text;
+  $('st-take').textContent = more ? '이것으로 바꾸기' : '이것으로 정하기';
+}
+function stationQuake(got, ev) {
+  const s = state.station, wait = s?.phase === 'wait';
+  if (!s || (wait && ev.start < s.from)) return;
+  if (wait && feel(got.peak).level > 1) { lockStation(got); return; }
+  if (got.peak <= Math.max(s.small?.peak || 0, s.peak || 0, s.more?.peak || 0)) return;
+  // moved: 잠근 뒤에 기기를 들었으면 다른 자리에서 온 떨림일 수 있다
+  setStation(wait ? Object.assign(s, { small: got }) : { ...s, more: { ...got, moved: state.lifts.some((l) => l.to + state.wallOffset > s.at / 1000) } });
+  if (shownTab() !== 'network') toast(`${$('st-ask-text').textContent} '관측망'에서 정할 수 있어요.`, 4200);
 }
 const waitMax = (s) => Math.max(s.max, 0, ...s.seen.map((x) => x.ex));
 function setStation(s) {
@@ -891,12 +911,19 @@ function setStation(s) {
   paintStation();
   showQR();
 }
-function lockStation(peak, duration, at) {
+function lockStation({ peak, duration, at }) {
   setStation({ phase: 'done', peak, duration, at });
   $('toast').hidden = true; // '기다려요'가 남아 QR을 덮지 않게
-  if (shownTab() === 'network') $('qr').scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' });
+  if (shownTab() === 'network') toQR();
   else toast(`관측소 값을 ${f2(peak)} m/s²로 잠갔어요. '관측망'에서 QR을 보여 주세요.`, 4200);
 }
+const toQR = () => $('qr').scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' });
+const stationBack = (now, prev) => () => (state.station === now ? setStation(prev) : '그사이 새로 잰 값이 있어 그대로 두었어요.');
+$('st-take').addEventListener('click', () => {
+  const s = state.station;
+  lockStation(s.more || s.small);
+  offer(`${f2(state.station.peak)} m/s²로 ${s.more ? '바꿨어요' : '정했어요'}.`, stationBack(state.station, s));
+});
 /** 잠근 값이 있고 거리를 적었으면 QR을 띄운다. 이름이 비면 거리로 이름을 만든다. */
 function showQR() {
   const s = state.station, distance = readDist();
@@ -907,7 +934,7 @@ function showQR() {
   const payload = encodeStation({ name: $('st-name').value.trim() || `${distance}m 관측소`, distance, peak: s.peak, duration: s.duration, at: s.at });
   renderQR($('qr'), payload);
   const d = decodeStation(payload);
-  $('qr-text').textContent = `${d.name} · ${d.distance}m · 가장 큰 흔들림 ${f2(d.peak)} m/s² · ${d.duration.toFixed(1)}초`;
+  $('qr-text').textContent = `${d.name} · ${d.distance}m · 가장 큰 흔들림 ${f2(d.peak)} m/s²${d.duration < 0.05 ? '' : ` · ${d.duration.toFixed(1)}초`}`;
 }
 
 $('st-start').addEventListener('click', () => {
@@ -918,12 +945,7 @@ $('st-start').addEventListener('click', () => {
   const now = { phase: 'wait', from: nowSec(), max: 0, seen: [] };
   setStation(now);
   toast(`${resumed ? '멈췄던 기록을 이어서, ' : ''}지진을 기다려요. 지진 하나가 끝나면 QR이 저절로 떠요.`, 3600);
-  if (prev) {
-    offer(prev.phase === 'done' ? '잠근 값을 지우고 새로 재요.' : '처음부터 다시 재요.', () => {
-      if (state.station !== now) return '그사이 새로 잰 값이 있어 그대로 두었어요.';
-      return setStation(prev);
-    });
-  }
+  if (prev) offer(prev.phase === 'done' ? '잠근 값을 지우고 새로 재요.' : '처음부터 다시 재요.', stationBack(now, prev));
 });
 
 $('st-qr').addEventListener('click', () => {
@@ -939,25 +961,25 @@ $('st-qr').addEventListener('click', () => {
     $('st-dist').value = String(dist);
     toast(`거리는 0~100m 사이로 적어요. ${dist}m로 맞췄어요.`);
   }
+  if (s.phase === 'done') { showQR(); toQR(); return; }
   // 아직 지진이 없었으면 지금까지 가장 큰 흔들림으로 잠근다
-  const cur = detector.current();
-  if (s.phase === 'wait') lockStation(waitMax(s), cur ? cur.lastAbove - cur.start : 0, Date.now()); else showQR();
-  $('qr').scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' });
+  const cur = detector.current(), peak = waitMax(s);
+  lockStation(s.small?.peak > peak - 0.01 ? s.small : { peak, duration: cur ? cur.lastAbove - cur.start : 0, at: Date.now() });
 });
 
-function addStation(st, force = false) {
+function addStation(st) {
   let r;
-  store.change('stations', (l) => (r = upsertStation(force ? l.filter((s) => s.name !== st.name) : l, st)).list);
+  store.change('stations', (l) => (r = upsertStation(l, st)).list);
   renderStations();
   const say = (s) => `${s.distance}m, ${f2(s.peak)} m/s²`;
   const was = r.old && `${say(r.old)} → ${say(st)}`;
   const ask = (text, back, label) => offer(text, back, { focus: false, label });
   if (r.how === 'full') toast(`관측소는 ${MAX_STATIONS}곳까지 받아요. 안 쓰는 것을 빼고 다시 읽어 주세요.`, 5000);
   else if (r.how === 'same') toast(`이미 받은 결과예요: ${r.name} (${say(st)})`);
-  else if (r.how === 'old') ask(`${r.name}에는 더 나중에 잰 값(${say(r.old)})이 있어 그대로 두었어요.`, () => addStation(st, true), '이것으로 바꾸기');
-  // 이름만 같은 다른 관측소였다면 둘 다 둘 수 있게 한다
-  else if (r.how === 'moved') ask(`${r.name}: 자리를 옮겨 다시 잰 것으로 보고 바꿨어요(${was}).`, () => addStation({ ...r.old, name: `${r.name} · ${r.old.distance}m`, from: r.name }), '따로 두기');
-  else if (r.old) ask(`${r.name} 결과를 새 값으로 바꿨어요(${was}).`, () => addStation(r.old, true));
+  else if (r.how === 'old') ask(`${r.name}에는 더 나중에 잰 값(${say(r.old)})이 있어 그대로 두었어요.`, () => swapStations([r.old], [{ ...st, name: r.old.name, from: r.old.from }]), '이것으로 바꾸기');
+  // 자리를 옮겨 쟀으면 둘 다 있어야 하고, 거리를 잘못 적었다 고친 것이면 앞 자리를 빼야 한다. 사람이 고른다
+  else if (r.how === 'also' && r.old) ask(`받았어요: ${r.name} (${say(st)}). 앞서 잰 ${r.old.name}(${say(r.old)})도 그대로 두었어요.`, () => removeStations([r.old.name], `${r.old.name}(${say(r.old)}) 결과를 뺐어요.`), '앞 자리 빼기');
+  else if (r.how === 'again' || r.how === 'fixed') ask(`${r.name} 결과를 새 값으로 바꿨어요(${was}).`, () => swapStations([{ ...st, name: r.name }], [r.old]));
   else toast(`${r.how === 'apart' ? '이름이 같은 다른 관측소라 이름을 나눠 받았어요' : '받았어요'}: ${r.name} (${say(st)})`, 3200);
 }
 function onQrText(text) {
@@ -1031,15 +1053,19 @@ $('manual-form').addEventListener('submit', (e) => {
   addStation(st);
 });
 
-function removeStations(names, text) {
-  const gone = store.stations().filter((s) => names.includes(s.name));
-  store.change('stations', (l) => l.filter((s) => !names.includes(s.name)));
+/** out 행을 빼고 back 행을 넣는다. 그사이 같은 이름으로 새로 온 결과는 새 것을 둔다. */
+function swapStations(out, back) {
+  store.change('stations', (l) => {
+    const kept = l.filter((s) => !out.some((o) => o.name === s.name && o.at === s.at));
+    return [...kept, ...back.filter((b) => !kept.some((s) => s.name === b.name))];
+  });
   onQrText.last = null;
   renderStations();
-  offer(text, () => { // 그사이 같은 이름으로 새로 온 결과는 새 것을 둔다
-    store.change('stations', (l) => [...l, ...gone.filter((g) => !l.some((s) => s.name === g.name))]);
-    renderStations();
-  });
+}
+function removeStations(names, text) {
+  const gone = store.stations().filter((s) => names.includes(s.name));
+  swapStations(gone, []);
+  offer(text, () => swapStations([], gone));
 }
 $('st-clear').addEventListener('click', () => {
   const all = store.stations().map((s) => s.name);

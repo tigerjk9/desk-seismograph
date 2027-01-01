@@ -8,6 +8,7 @@ export const MAX_STATIONS = 40;
 const num = (x) => typeof x === 'number' && Number.isFinite(x);
 const okCard = (c) => c && typeof c === 'object' && num(c.peak) && num(c.duration) && num(c.level) && num(c.at);
 const okStation = (s) => s && typeof s === 'object' && typeof s.name === 'string' && num(s.distance) && num(s.peak) && num(s.duration);
+const okLock = (l) => l && num(l.peak) && num(l.duration) && num(l.at);
 const LISTS = {
   cards: { ok: okCard, id: (c) => c.id, sort: (a, b) => a.at - b.at },
   stations: { ok: okStation, id: (s) => s.name, sort: (a, b) => a.distance - b.distance },
@@ -94,7 +95,8 @@ export const store = {
   savePredict: (s) => write(KEYS.predict, s),
   me: () => { const m = read(KEYS.me, null); return m && typeof m === 'object' ? m : {}; },
   saveMe: (part) => write(KEYS.me, { ...store.me(), ...part }),
-  lock: () => { const l = read(KEYS.lock, null); return l && num(l.peak) && num(l.duration) && num(l.at) ? l : null; },
+  /** 잠근 값 { peak, duration, at, more }. more 는 잠근 뒤에 온 더 큰 지진 */
+  lock: () => { const l = read(KEYS.lock, null); return okLock(l) ? { ...l, more: okLock(l.more) ? l.more : undefined } : null; },
   saveLock: (l) => write(KEYS.lock, l),
   sound: () => read(KEYS.sound, null) !== false,
   /** 사람이 소리를 직접 켜거나 끈 적이 있는지(없으면 모드에 맞는 기본값을 쓴다) */
@@ -120,28 +122,30 @@ export function evict(cards, max = MAX_CARDS) {
 const SAME_QUAKE = 8000; // 같은 지진을 잰 두 기기의 시각 차이(ms)
 
 /**
- * 관측소 결과 하나 받기. 이름이 같을 때는 잰 시각(at)으로 가린다.
- * how: new 새로 받음 / again 다시 잰 값으로 바꿈 / moved 거리를 옮겨 다시 잰 것으로 보고 바꿈 / fixed 같은 값의 거리만 고침
+ * 관측소 결과 하나 받기. 이름이 같은 것끼리(from: 나눠 붙이기 전의 이름) 거리와 잰 시각(at)으로 가린다.
+ * how: new 새로 받음 / again 같은 거리에서 다시 잰 값으로 바꿈 / also 거리가 달라 따로 받음 / fixed 같은 값의 거리만 고침
  *      apart 같은 때 잰 다른 기기라 이름을 나눔 / same 이미 받은 것 / old 더 나중 것이 있어 두었음 / full 더 못 받음
- * @returns { list, name, how, old }
+ * @returns { list, name, how, old } old 는 바뀐 행, also 에서는 앞서 잰 자리
  */
 export function upsertStation(stations, st) {
-  const keep = (how, old, name = st.name) => ({ list: stations, name, how, old });
-  const put = (how, old, x = st) => ({ list: [...stations.filter((s) => s !== old), x].sort(LISTS.stations.sort), name: x.name, how, old });
-  const twin = stations.find((s) => (s.name === st.name || s.from === st.name) && s.at === st.at && s.peak === st.peak);
-  if (twin?.distance === st.distance) return keep('same', twin, twin.name);
-  if (twin?.name === st.name) return put('fixed', twin);
-  const old = stations.find((s) => s.name === st.name);
-  const full = stations.length >= MAX_STATIONS;
-  if (!old) return full ? keep('full') : put('new');
-  const gap = st.at - old.at;
-  if (!st.manual && Math.abs(gap) < SAME_QUAKE) {
-    if (full) return keep('full');
-    const base = old.distance === st.distance ? st.name : `${st.name} · ${st.distance}m`;
-    let name = base;
-    for (let k = 2; stations.some((s) => s.name === name); k++) name = `${base} (${k})`;
-    return put('apart', undefined, { ...st, name, from: st.name });
-  }
-  if (gap < 0) return keep('old', old);
-  return put(old.distance === st.distance ? 'again' : 'moved', old);
+  const group = stations.filter((s) => (s.from ?? s.name) === st.name).sort((a, b) => a.at - b.at);
+  const near = (s) => !st.manual && Math.abs(st.at - s.at) < SAME_QUAKE;
+  const keep = (how, old) => ({ list: stations, name: old?.name ?? st.name, how, old });
+  const put = (how, old, out, kept) => {
+    const rest = stations.filter((s) => s !== out);
+    if (rest.length >= MAX_STATIONS) return keep('full');
+    const named = (n) => rest.find((s) => s.name === n);
+    const base = !named(st.name) || named(st.name).distance === st.distance ? st.name : `${st.name} · ${st.distance}m`;
+    let name = kept || base;
+    for (let k = 2; named(name); k++) name = `${base} (${k})`;
+    const row = { ...st, name, ...(name !== st.name && { from: st.name }) };
+    return { list: [...rest, row].sort(LISTS.stations.sort), name, how, old };
+  };
+  const twin = group.find((s) => s.at === st.at && s.peak === st.peak);
+  if (twin) return twin.distance === st.distance ? keep('same', twin) : put('fixed', twin, twin);
+  const here = group.filter((s) => s.distance === st.distance && !near(s));
+  const newer = here.find((s) => s.at > st.at);
+  if (newer) return keep('old', newer);
+  if (here.length) return put('again', here[0], here[0], here[0].name);
+  return put(!group.length ? 'new' : group.some(near) ? 'apart' : 'also', group.findLast((s) => s.at < st.at));
 }

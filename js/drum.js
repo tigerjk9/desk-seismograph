@@ -7,6 +7,7 @@ const COLORS = {
   ink: '#b3202a', inkSoft: 'rgba(179, 32, 42, 0.55)', label: '#4a3b2a', arm: '#2b2118',
 };
 export const SANS = '"SUITE", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif';
+const MONO = SANS; // 숫자 너비가 고른 글꼴이라 따로 두지 않는다
 
 /** 펜이 서는 자리(오른쪽 끝에서 조금 안쪽). */
 export function penX(w, dpr) { return w - 74 * dpr; }
@@ -206,12 +207,13 @@ export function drawMini(canvas, trace, units) {
  * series: [{ card, shift, color, label }]
  */
 export function drawOverlay(ctx, { w, h, dpr, series }) {
+  const SANS_ = SANS;
   ctx.fillStyle = COLORS.paper;
   ctx.fillRect(0, 0, w, h);
   const L = 16 * dpr, R = 16 * dpr, B = 34 * dpr;
   const items = series.filter((s) => s && s.card && traceOf(s.card).length);
   // 범례 자리 잡기: 한 줄에 안 들어가면 다음 줄로, 한 줄보다 길면 '…'로 줄인다
-  ctx.font = `bold ${14 * dpr}px ${SANS}`;
+  ctx.font = `bold ${14 * dpr}px ${SANS_}`;
   const legend = [];
   let lx = L, row = 0;
   for (const s of items) {
@@ -231,7 +233,7 @@ export function drawOverlay(ctx, { w, h, dpr, series }) {
   const T = unitY + 12 * dpr;
   if (!items.length) {
     ctx.fillStyle = COLORS.label;
-    ctx.font = `${16 * dpr}px ${SANS}`;
+    ctx.font = `${16 * dpr}px ${SANS_}`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText('견줄 카드를 골라 주세요', w / 2, h / 2);
     return;
@@ -255,7 +257,7 @@ export function drawOverlay(ctx, { w, h, dpr, series }) {
     ctx.strokeStyle = k === 0 ? COLORS.gridMajor : COLORS.grid;
     ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(w - R, y); ctx.stroke();
   }
-  ctx.font = `${13 * dpr}px ${SANS}`;
+  ctx.font = `${13 * dpr}px ${MONO}`;
   ctx.fillStyle = COLORS.label;
   ctx.textAlign = 'center'; ctx.textBaseline = 'top';
   const span = t1 - t0;
@@ -289,14 +291,14 @@ export function drawOverlay(ctx, { w, h, dpr, series }) {
 
   // 범례·눈금 설명
   ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.font = `bold ${14 * dpr}px ${SANS}`;
+  ctx.font = `bold ${14 * dpr}px ${SANS_}`;
   for (const g of legend) {
     ctx.fillStyle = g.s.color;
     ctx.fillRect(g.x, g.y - 3 * dpr, 22 * dpr, 6 * dpr);
     ctx.fillStyle = COLORS.label;
     ctx.fillText(g.txt, g.x + 28 * dpr, g.y);
   }
-  ctx.font = `${12 * dpr}px ${SANS}`;
+  ctx.font = `${12 * dpr}px ${MONO}`;
   ctx.textAlign = 'right';
   ctx.fillText(unitText(units), w - R, unitY);
 }

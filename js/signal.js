@@ -66,7 +66,7 @@ export class LiftWatch {
       if (t - this.still > 1.5) { this.held = false; this.ref = this.q; } // 다시 내려놓고 1.5초 가만히 있었다
     } else {
       const d = dist(this.q, this.ref);
-      if (d > 0.8 && d > 0.22 * Math.max(...this.raw.map((r) => r.d))) { this.held = true; this.still = t; } else this.ref = go(this.ref, this.q, 4);
+      if (d > 0.8 && d > 0.28 * Math.max(...this.raw.map((r) => r.d))) { this.held = true; this.still = t; } else this.ref = go(this.ref, this.q, 4);
     }
     return this.held;
   }
@@ -123,10 +123,12 @@ export const FEEL_STEPS = FEEL.map(([min, label], level) => ({ level, min, label
 const medianOf = (xs) => median(xs.slice().sort((a, b) => a - b));
 /**
  * 흔들림 사건 찾기.
- * - 시작: 0.15초 안에 문턱을 넘은 표본이 둘 이상(한 표본만 튄 것은 아니다). 이어짐은 그보다 낮은 문턱으로 본다.
+ * - 시작: 문턱의 1.5배를 넘은 표본 하나, 또는 0.15초 안에 문턱을 넘은 표본 둘. 바로 앞 0.3초의 센 표본도 그 사건에 넣는다.
+ *   아주 짧은 쿵은 느린 센서에 표본 하나로만 남는다. 센서가 한 번 튄 것과 가릴 수 없어서 쿵으로 본다. 이어짐은 더 낮은 문턱으로 본다.
  * - 끝: 낮은 문턱 아래로 quiet 초. 표본이 끊기면 끊긴 자리에서 닫는다.
  * - 바닥: 고요할 때의 떨림으로 1초마다 문턱을 다시 잡아, 교실이 시끄러워지거나 조용해지면 따라간다.
  *   약하고 고른 떨림이 15초 넘게 안 끝나면 지진이 아니라 바닥이 시끄러워진 것이다. 바닥을 새로 잡고 그동안의 표본을 다시 본다.
+ *   센 떨림이 75초 넘게 이어지면 그때까지를 지진으로 남기고 바닥을 새로 잡는다.
  * push() 는 사건이 끝난 순간에만 { start, end, duration, peak, peakAt } 을 돌려준다.
  */
 export class QuakeDetector {
@@ -143,6 +145,8 @@ export class QuakeDetector {
   }
   forget() { this.run = []; this.floor = []; this.lastT = null; this.floorAt = -Infinity; }
   get high() { return Math.max(this.noise.threshold, this.noise.mean + 1.3 * this.step); }
+  /** 거친 센서의 낮은 문턱(한 칸이 바뀐 것은 넘는다). 잘게 내는 센서에서는 high 와 같다. */
+  get low() { return Math.max(this.noise.threshold, this.noise.mean + 0.7 * this.step); }
 
   /** skip: 손이 닿았거나 기기를 든 동안의 표본. 지진을 시작하지도, 하던 지진을 끝내지도 않는다. */
   push(t, mag, skip = false) {
@@ -169,13 +173,20 @@ export class QuakeDetector {
         this.noise = a.threshold > b.threshold ? a : b;
       }
     }
-    if (mag > this.high) this.run.push({ t, mag });
-    while (this.run.length && this.run[0].t < t - 0.15) this.run.shift();
-    const top = Math.max(0, ...this.run.map((s) => s.mag));
-    if (this.run.filter((s) => s.mag > top / 4).length < 2) return;
-    const p = this.run.find((s) => s.mag === top);
-    this.active = { start: this.run[0].t, lastAbove: t, hold: 0, peak: top, peakAt: p.t, seen: this.run, check: t + 15 };
+    if (mag > this.low) this.run.push({ t, mag });
+    while (this.run.length && this.run[0].t < t - 0.3) this.run.shift();
+    if (!this.begins(t, mag)) return;
+    const top = this.run.reduce((m, s) => (s.mag > m.mag ? s : m));
+    this.active = { start: this.run[0].t, lastAbove: t, hold: 0, peak: top.mag, peakAt: top.t, seen: this.run, check: t + 15 };
     this.run = [];
+  }
+
+  begins(t, mag) {
+    if (mag <= this.low) return false;
+    const near = (level) => this.run.filter((s) => s.t > t - 0.15 && s.mag > level).length;
+    if (mag > 1.5 * this.high || (mag > this.high && near(this.high) > 1)) return true;
+    // 값을 거칠게 내는 센서: 앞 3초가 깨끗했으면 한 표본만 문턱을 넘고 둘이 낮은 문턱을 넘어도 지진이다(칸 경계에서 깜빡이는 바닥은 아니다)
+    return near(this.high) > 0 && near(this.low) > 2 && !this.floor.some((s) => s.t > t - 3 && s.t < this.run[0].t && s.mag > this.low);
   }
 
   during(t, mag) {
@@ -203,14 +214,19 @@ export class QuakeDetector {
     const meds = blocks.filter((b) => b?.length > 4).map(medianOf);
     const mid = meds.length ? medianOf(meds) : 0;
     const even = meds.filter((m) => m < mid * 1.5 && m > mid / 1.5).length >= 0.8 * meds.length;
-    if (!(meds.length >= 10 && even && mid < 0.2) && t - a.start < 75) return;
+    // 잡음은 꼭대기가 가운데값의 3배쯤이고, 끌기나 기계 떨림은 2배가 안 된다. 꼭대기가 0.2 를 못 넘는 고른 떨림도 바닥이다
+    const floor = meds.length >= 10 && even && mid < 0.2 && (a.peak < 0.2 || a.peak > 2.5 * mid);
+    if (!floor && t - a.start < 75) return;
     const noise = calibrate(a.seen.filter((s) => s.t > t - 10).map((s) => s.mag));
-    if (noise.threshold <= this.noise.threshold) { this.close(); return; }
+    const louder = noise.threshold > this.noise.threshold;
+    const card = !louder || (!floor && a.peak >= 0.2); // 센 것은 그때까지를 지진으로 남기고, 그 뒤를 바닥으로 본다
+    if (card) this.close();
+    if (!louder) return;
     this.noise = noise;
     this.active = null;
     this.forget();
     this.floorAt = t + 1;
-    for (const s of a.seen) if (this.active) this.during(s.t, s.mag); else this.waiting(s.t, s.mag);
+    if (!card) for (const s of a.seen) if (this.active) this.during(s.t, s.mag); else this.waiting(s.t, s.mag);
     this.lastT = t;
   }
 
@@ -255,9 +271,15 @@ export function trendSentence(stations) {
       : ends === 'down' ? '두 곳에서는 멀어질수록 약해졌어요. 관측소를 한 곳 더 놓아 확인해 봐요.'
         : '두 곳에서는 먼 쪽이 더 크게 흔들렸어요. 관측소를 더 놓고 다시 재 봐요.';
   }
-  if (n.same === k) return ends === 'same' ? '거리가 달라도 흔들림이 거의 같아요.' : `옆 관측소끼리는 거의 같은데, 가장 가까운 곳보다 가장 먼 곳이 ${ends === 'down' ? '작아요' : '커요'}.`;
+  if (n.same === k && ends === 'same') return '거리가 달라도 흔들림이 거의 같아요.';
   if (n.down === k) return `멀어질수록 흔들림이 약해졌어요. 이웃한 관측소끼리 견준 ${k}번 모두 먼 쪽이 작았어요.`;
   const count = [n.down && `${n.down}번은 먼 쪽이 작았고`, n.up && `${n.up}번은 먼 쪽이 컸고`, n.same && `${n.same}번은 거의 같았고`].filter(Boolean).join(', ').replace(/고$/, '어요');
-  const lead = !n.up ? '멀어질수록 대체로 약해졌어요.' : !n.down ? '멀어질수록 오히려 커졌어요.' : '멀어질수록 약해졌다고 말하기 어려워요.';
+  // 양 끝이 그쪽이고, 그쪽으로 간 횟수가 거꾸로 간 횟수의 두 배는 되어야 '대체로'라고 한다
+  const mostly = (a, b) => ends === a && n[a] >= 2 * n[b];
+  const far = { same: '과 비슷해요', down: '보다 작아요', up: '보다 커요' }[ends];
+  const lead = n.same > k / 2 ? `이웃한 곳끼리는 거의 같은 데가 많아요. 가장 먼 곳은 가장 가까운 곳${far}.`
+    : mostly('down', 'up') ? `멀어질수록 대체로 약해졌${n.up ? `지만 ${n.up}곳은 먼 쪽이 더 컸` : ''}어요.`
+      : mostly('up', 'down') ? `멀어질수록 ${n.up === k ? '오히려' : '대체로'} 커졌${n.down ? `지만 ${n.down}곳은 먼 쪽이 더 작았` : ''}어요.`
+        : '멀어질수록 약해졌다고 말하기 어려워요.';
   return `${lead} 이웃한 관측소끼리 견준 ${k}번 가운데 ${count}.${n.up ? ' 바닥이나 기기가 달라서일 수 있으니 같은 지진으로 한 번 더 재 봐요.' : ''}`;
 }
